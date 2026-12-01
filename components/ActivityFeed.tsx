@@ -38,13 +38,14 @@ export default function ActivityFeed({ events, onClear }: ActivityFeedProps) {
         </button>
       </header>
 
-      <div className="activity-filters" aria-label="Activity filters">
+      <div className="activity-filters" role="group" aria-label="Activity filters">
         {filters.map((item) => (
           <button
             key={item}
             type="button"
             onClick={() => setFilter(item)}
             className={`activity-filter${filter === item ? " is-active" : ""}`}
+            aria-pressed={filter === item}
           >
             {item}
           </button>
@@ -67,8 +68,10 @@ export default function ActivityFeed({ events, onClear }: ActivityFeedProps) {
                     {formatRelative(event.timestamp)}
                   </time>
                 </div>
-                {event.message && <p>{event.message}</p>}
-                <span className="activity-source">{event.source}</span>
+                <div className="activity-detail-row">
+                  {event.message && <p>{event.message}</p>}
+                  <span className="activity-source">{event.source}</span>
+                </div>
               </div>
             </article>
           ))

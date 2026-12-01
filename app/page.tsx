@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import VideoUploader from "@/components/VideoUploader";
 import TestFileExplorer from "@/components/TestFileExplorer";
 import CodeViewer from "@/components/CodeViewer";
+import TestCategorySummaryModal from "@/components/TestCategorySummaryModal";
 import KpiBar from "@/components/KpiBar";
 import ActivityFeed from "@/components/ActivityFeed";
 import { VM_API_URL } from "@/lib/api";
@@ -24,6 +25,8 @@ import type {
 
 export default function DashboardPage() {
   const [selected, setSelected] = useState<TestFileInfo | null>(null);
+  const [summaryFile, setSummaryFile] = useState<TestFileInfo | null>(null);
+  const [existingFiles, setExistingFiles] = useState<TestFileInfo[]>([]);
   const [refreshSignal, setRefreshSignal] = useState(0);
   const [darkMode, setDarkMode] = useState(false);
   const [activities, setActivities] = useState<ActivityEvent[]>([]);
@@ -86,6 +89,7 @@ export default function DashboardPage() {
   );
 
   const handleFilesChange = useCallback((files: TestFileInfo[]) => {
+    setExistingFiles(files);
     void syncVideosTriggeredToday();
 
     const linkedFilename = new URLSearchParams(window.location.search).get("file");
@@ -141,6 +145,19 @@ export default function DashboardPage() {
     window.history.replaceState(window.history.state, "", url);
   }, []);
 
+  const handleReviewGeneratedFile = useCallback((file: TestFileInfo) => {
+    setSummaryFile(file);
+  }, []);
+
+  const handleSummaryClose = useCallback(() => {
+    setSummaryFile(null);
+  }, []);
+
+  const handleSummaryOpenCode = useCallback((file: TestFileInfo) => {
+    setSummaryFile(null);
+    handleFileSelect(file);
+  }, [handleFileSelect]);
+
   const handleViewerClose = useCallback(() => {
     setSelected(null);
     const url = new URL(window.location.href);
@@ -169,7 +186,7 @@ export default function DashboardPage() {
                 <path d="m17 10 3 2-3 2" />
               </svg>
               <div>
-                <h1 className="page-title">TDD AI Testing Dashboard</h1>
+                <h2 className="page-title">TDD AI Testing Dashboard</h2>
                 <p className="page-subtitle">Recording → n8n → Playwright tests</p>
               </div>
             </div>
@@ -209,7 +226,12 @@ export default function DashboardPage() {
 
       <main className="dashboard-layout">
         <div className="left-column">
-          <VideoUploader onUploaded={handleUploaded} onActivity={handleActivity} />
+          <VideoUploader
+            onUploaded={handleUploaded}
+            onActivity={handleActivity}
+            existingFiles={existingFiles}
+            onReviewGeneratedFile={handleReviewGeneratedFile}
+          />
         </div>
 
         <div className="viewer-column">
@@ -237,6 +259,14 @@ export default function DashboardPage() {
           )}
         </div>
       </main>
+      {summaryFile && (
+        <TestCategorySummaryModal
+          file={summaryFile}
+          onClose={handleSummaryClose}
+          onOpenCode={handleSummaryOpenCode}
+          onActivity={handleActivity}
+        />
+      )}
     </div>
   );
 }

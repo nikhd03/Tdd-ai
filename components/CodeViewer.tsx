@@ -3,7 +3,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, downloadTestFile, getTestFile, saveBlob } from "@/lib/api";
 import FileLinkOptions from "@/components/FileLinkOptions";
+import CloseButton from "@/components/CloseButton";
 import { formatBytes, formatDateTime, languageFromFilename } from "@/lib/format";
+import { getTestCategories } from "@/lib/generated-test-utils";
 import type { ActivityEvent, TestFileContent, TestFileInfo } from "@/lib/types";
 
 interface CodeViewerProps {
@@ -108,6 +110,7 @@ export default function CodeViewer({
   }, []);
 
   const content = state.kind === "ready" ? state.data.content : "";
+  const categories = getTestCategories(name ?? "", content);
   const lines = useMemo(() => (content ? content.replace(/\r\n/g, "\n").split("\n") : []), [content]);
   // Drop the phantom empty line after a trailing newline
   const visibleLines = lines.length > 1 && lines[lines.length - 1] === "" ? lines.slice(0, -1) : lines;
@@ -182,24 +185,20 @@ export default function CodeViewer({
             {name ?? "No file selected"}
           </h2>
           {file && (
-            <p className="panel-meta">
-              {languageFromFilename(file.name)} · {formatBytes(file.size)}
-              {state.kind === "ready" && <> · {visibleLines.length} lines</>} · {formatDateTime(file.createdAt)}
-            </p>
+            <>
+              <p className="panel-meta">
+                {languageFromFilename(file.name)} · {formatBytes(file.size)}
+                {state.kind === "ready" && <> · {visibleLines.length} lines</>} · {formatDateTime(file.createdAt)}
+              </p>
+              {categories.length > 0 && (
+                <div className="file-categories" aria-label="Test categories">
+                  {categories.map((category) => <span className="file-chip" key={category}>{category}</span>)}
+                </div>
+              )}
+            </>
           )}
         </div>
         <div className="viewer-actions">
-          {modal && (
-            <button
-              type="button"
-              onClick={onClose}
-              className="button button-secondary viewer-close"
-              aria-label="Close code viewer"
-              title="Close"
-            >
-              Close
-            </button>
-          )}
           {name && <FileLinkOptions filename={name} onActivity={onActivity} />}
           <button
             type="button"
@@ -221,6 +220,9 @@ export default function CodeViewer({
           >
             {downloading ? "Downloading…" : "Download File"}
           </button>
+          {modal && (
+            <CloseButton label="Close code viewer" onClick={() => onClose?.()} />
+          )}
         </div>
       </header>
 

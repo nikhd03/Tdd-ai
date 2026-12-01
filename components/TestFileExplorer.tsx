@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, listTestFiles, VM_API_URL } from "@/lib/api";
 import FileLinkOptions from "@/components/FileLinkOptions";
 import { formatBytes, formatDateTime, formatRelative } from "@/lib/format";
+import { getTestCategories } from "@/lib/generated-test-utils";
 import type { ActivityEvent, PipelineStatus, TestFileInfo } from "@/lib/types";
 
 const AUTO_REFRESH_MS = 10_000;
@@ -232,6 +233,7 @@ export default function TestFileExplorer({
             {filtered.map((file) => {
               const selected = file.name === selectedName;
               const isNew = newNames.has(file.name);
+              const categories = getTestCategories(file.name);
               return (
                 <li key={file.name}>
                   <div className={`file-row${selected ? " is-selected" : ""}`}>
@@ -249,6 +251,9 @@ export default function TestFileExplorer({
                             {file.name}
                           </span>
                           {isNew && <span className="status-chip">New</span>}
+                          {categories.map((category) => (
+                            <span className="file-chip" key={category}>{category}</span>
+                          ))}
                         </div>
                         <div className="file-row-meta">
                           <span title={formatDateTime(file.createdAt)}>{formatRelative(file.createdAt, now) || formatDateTime(file.createdAt)}</span>

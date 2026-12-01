@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEvent, type KeyboardEvent } from "react";
 import { formatBytes } from "@/lib/format";
-import type { ActivityEvent, UploadStatus } from "@/lib/types";
+import type { ActivityEvent, TestFileInfo, UploadStatus } from "@/lib/types";
 import { recordVideoTrigger, syncVideosTriggeredToday } from "@/lib/activity";
+import { findMatchingTestFile } from "@/lib/generated-test-utils";
 
 const UPLOAD_ENDPOINT = process.env.NEXT_PUBLIC_UPLOAD_ENDPOINT ?? "";
 const FIELD_NAME = process.env.NEXT_PUBLIC_UPLOAD_FIELD_NAME || "file";
@@ -21,6 +22,8 @@ interface VideoUploaderProps {
   onUploaded?: (file: File | null, response: unknown) => void;
   /** Emits structured pipeline activity for the dashboard feed. */
   onActivity?: (event: Omit<ActivityEvent, "id" | "timestamp">) => void;
+  existingFiles: TestFileInfo[];
+  onReviewGeneratedFile: (file: TestFileInfo) => void;
 }
 
 interface DriveItem {
@@ -47,6 +50,12 @@ function validateFile(file: File): string | null {
   return null;
 }
 
+function isVideoDriveItem(file: DriveItem): boolean {
+  return file.type?.startsWith("video/") === true
+    || file.mimeType?.startsWith("video/") === true
+    || ALLOWED_EXTENSIONS.includes(getExtension(file.name));
+}
+
 function messageFromResponse(xhr: XMLHttpRequest): { data: unknown; message: string | null } {
   const text = xhr.responseText ?? "";
   try {
@@ -62,7 +71,12 @@ function messageFromResponse(xhr: XMLHttpRequest): { data: unknown; message: str
   }
 }
 
-export default function VideoUploader({ onUploaded, onActivity }: VideoUploaderProps) {
+export default function VideoUploader({
+  onUploaded,
+  onActivity,
+  existingFiles,
+  onReviewGeneratedFile,
+}: VideoUploaderProps) {
   const [file, setFile] = useState<File | null>(null);
   const [status, setStatus] = useState<UploadStatus>("idle");
   const [progress, setProgress] = useState(0);
@@ -82,6 +96,17 @@ export default function VideoUploader({ onUploaded, onActivity }: VideoUploaderP
   const uploading = status === "uploading";
   const localSelectionDisabled = uploading || Boolean(selectedDriveFile);
   const driveSelectionDisabled = uploading || Boolean(file);
+  const localExistingTest = file ? findMatchingTestFile(file.name, existingFiles) : null;
+  const selectedDriveExistingTest = selectedDriveFile
+    ? findMatchingTestFile(selectedDriveFile.name, existingFiles)
+    : null;
+  const folderExistingTests = selectedFolder && !selectedDriveFile
+    ? files.flatMap((driveFile) => {
+        if (!isVideoDriveItem(driveFile)) return [];
+        const testFile = findMatchingTestFile(driveFile.name, existingFiles);
+        return testFile ? [{ videoName: driveFile.name, testFile }] : [];
+      })
+    : [];
 
   useEffect(() => () => xhrRef.current?.abort(), []);
 
@@ -493,9 +518,14 @@ export default function VideoUploader({ onUploaded, onActivity }: VideoUploaderP
                       : "No files available"
                     : "Select a folder first"}
               </option>
-              {files.map((driveFile) => (
-                <option key={driveFile.id} value={driveFile.id}>{driveFile.name}</option>
-              ))}
+              {files.map((driveFile) => {
+                const hasExistingTest = Boolean(findMatchingTestFile(driveFile.name, existingFiles));
+                return (
+                  <option key={driveFile.id} value={driveFile.id}>
+                    {driveFile.name}{hasExistingTest ? " · tests already generated" : ""}
+                  </option>
+                );
+              })}
             </select>
           </div>
         </div>
@@ -547,6 +577,52 @@ export default function VideoUploader({ onUploaded, onActivity }: VideoUploaderP
 
         {driveMessage && (
           <p role="status" className="notice notice-neutral drive-notice">{driveMessage}</p>
+        )}
+
+        {localExistingTest && (
+          <div className="notice notice-success existing-test-notice" role="status">
+            <p>
+              A test specification already exists for <strong>{file?.name}</strong> as{" "}
+              <strong>{localExistingTest.name}</strong>. Duplicate generation is not needed.
+            </p>
+            <div className="existing-test-actions">
+              <button type="button" className="button button-secondary" onClick={() => onReviewGeneratedFile(localExistingTest)}>
+                View existing test
+              </button>
+              <span>You can still upload again if you intend to regenerate it.</span>
+            </div>
+          </div>
+        )}
+
+        {selectedDriveExistingTest && selectedDriveFile && (
+          <div className="notice notice-success existing-test-notice" role="status">
+            <p>
+              A test specification already exists for <strong>{selectedDriveFile.name}</strong> as{" "}
+              <strong>{selectedDriveExistingTest.name}</strong>. Duplicate generation is not needed.
+            </p>
+            <div className="existing-test-actions">
+              <button type="button" className="button button-secondary" onClick={() => onReviewGeneratedFile(selectedDriveExistingTest)}>
+                View existing test
+              </button>
+              <span>You can still trigger this video again if you intend to regenerate it.</span>
+            </div>
+          </div>
+        )}
+
+        {folderExistingTests.length > 0 && (
+          <div className="notice notice-success existing-test-notice" role="status">
+            <p>Existing test specifications were found for videos in this folder. Duplicate generation is not needed for these videos.</p>
+            <ul className="existing-test-list">
+              {folderExistingTests.map(({ videoName, testFile }) => (
+                <li key={`${videoName}:${testFile.name}`}>
+                  <span><strong>{videoName}</strong> → {testFile.name}</span>
+                  <button type="button" className="button button-secondary" onClick={() => onReviewGeneratedFile(testFile)}>
+                    View test
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
 
         <div
@@ -627,7 +703,7 @@ export default function VideoUploader({ onUploaded, onActivity }: VideoUploaderP
               disabled={!file && !selectedDriveFile}
               className="button button-primary"
             >
-              Upload video
+              {localExistingTest || selectedDriveExistingTest ? "Upload / trigger again" : "Upload video"}
             </button>
           )}
         </div>
