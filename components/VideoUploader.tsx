@@ -469,244 +469,297 @@ export default function VideoUploader({
   };
 
   return (
-    <section className="panel">
-      <header className="panel-header">
+    <section className="panel upload-panel">
+      <header className="panel-header upload-panel-header">
+        <div className="upload-header-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M12 15V3m-4 4 4-4 4 4" />
+            <path d="M5 14v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4" />
+          </svg>
+        </div>
         <div className="panel-header-copy">
           <h2 className="card-title">Upload test recording</h2>
-          <p className="panel-meta">Video is sent to the n8n pipeline to generate Playwright tests.</p>
+          <p className="panel-meta">Choose a Google Drive video or upload one from your device.</p>
         </div>
         {!UPLOAD_ENDPOINT && (
-          <span className="config-chip">Endpoint not configured</span>
+          <span className="config-chip">Device upload not configured</span>
         )}
       </header>
 
-      <div className="panel-body">
-        <div className="drive-select-grid">
-          <div className="field-block">
-            <label className="field-label" htmlFor="drive-folder">Google Drive folder</label>
-            <select
-              id="drive-folder"
-              className="input select-input"
-              value={selectedFolder?.id ?? ""}
-              onChange={(event) => void selectFolder(event.target.value)}
-              disabled={folderLoading || driveSelectionDisabled}
-            >
-              <option value="">
-                {folderLoading ? "Loading folders..." : folders.length ? "Select a folder" : "No folders available"}
-              </option>
-              {folders.map((folder) => (
-                <option key={folder.id} value={folder.id}>{folder.name}</option>
-              ))}
-            </select>
-          </div>
-
-          <div className="field-block">
-            <label className="field-label" htmlFor="drive-file">File</label>
-            <select
-              id="drive-file"
-              className="input select-input"
-              value={selectedDriveFile?.id ?? ""}
-              onChange={(event) => void selectDriveFile(event.target.value)}
-              disabled={!selectedFolder || fileLoading || driveSelectionDisabled}
-            >
-              <option value="">
-                {fileLoading
-                  ? "Loading files..."
-                  : selectedFolder
-                    ? files.length
-                      ? "Select a file"
-                      : "No files available"
-                    : "Select a folder first"}
-              </option>
-              {files.map((driveFile) => {
-                const hasExistingTest = Boolean(findMatchingTestFile(driveFile.name, existingFiles));
-                return (
-                  <option key={driveFile.id} value={driveFile.id}>
-                    {driveFile.name}{hasExistingTest ? " · tests already generated" : ""}
-                  </option>
-                );
-              })}
-            </select>
-          </div>
-        </div>
-
-        {selectedFolder && (
-          <div className="drive-selection-summary">
+      <div className="panel-body upload-panel-body">
+        <section className="upload-source-section" aria-labelledby="drive-source-title">
+          <div className="upload-section-heading">
+            <span className="upload-step-number" aria-hidden="true">01</span>
             <div>
-              <span className="selection-label">Selected folder</span>
-              <strong>{selectedFolder.name}</strong>
+              <h3 id="drive-source-title">Choose from Google Drive</h3>
+              <p>Select a folder, then choose the video you want to test.</p>
             </div>
-            {selectedDriveFile && (
-              <div className="min-w-0">
-                <span className="selection-label">Selected video</span>
-                <strong className="truncate" title={selectedDriveFile.name}>{selectedDriveFile.name}</strong>
-                {(selectedDriveFile.size || selectedDriveFile.type || selectedDriveFile.mimeType) && (
-                  <span className="selection-meta">
-                    {selectedDriveFile.size
-                      ? typeof selectedDriveFile.size === "number"
-                        ? formatBytes(selectedDriveFile.size)
-                        : selectedDriveFile.size
-                      : ""}
-                    {selectedDriveFile.size && (selectedDriveFile.type || selectedDriveFile.mimeType) ? " · " : ""}
-                    {selectedDriveFile.mimeType || selectedDriveFile.type || ""}
-                  </span>
-                )}
-                <button
-                  type="button"
-                  className="text-button"
-                  onClick={() => selectDriveFile("")}
-                  disabled={uploading}
-                >
-                  Clear Drive selection
-                </button>
+          </div>
+
+          <div className="drive-select-grid">
+            <div className="field-block">
+              <label className="field-label" htmlFor="drive-folder">Google Drive folder</label>
+              <select
+                id="drive-folder"
+                className="input select-input"
+                value={selectedFolder?.id ?? ""}
+                onChange={(event) => void selectFolder(event.target.value)}
+                disabled={folderLoading || driveSelectionDisabled}
+              >
+                <option value="">
+                  {folderLoading ? "Loading folders..." : folders.length ? "Select a folder" : "No folders available"}
+                </option>
+                {folders.map((folder) => (
+                  <option key={folder.id} value={folder.id}>{folder.name}</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="field-block">
+              <label className="field-label" htmlFor="drive-file">Video file</label>
+              <select
+                id="drive-file"
+                className="input select-input"
+                value={selectedDriveFile?.id ?? ""}
+                onChange={(event) => void selectDriveFile(event.target.value)}
+                disabled={!selectedFolder || fileLoading || driveSelectionDisabled}
+              >
+                <option value="">
+                  {fileLoading
+                    ? "Loading files..."
+                    : selectedFolder
+                      ? files.length
+                        ? "Select a video"
+                        : "No files available"
+                      : "Select a folder first"}
+                </option>
+                {files.map((driveFile) => {
+                  const hasExistingTest = Boolean(findMatchingTestFile(driveFile.name, existingFiles));
+                  return (
+                    <option key={driveFile.id} value={driveFile.id}>
+                      {driveFile.name}{hasExistingTest ? " · tests already generated" : ""}
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+          </div>
+
+          {selectedFolder && (
+            <div className="drive-selection-summary">
+              <div>
+                <span className="selection-label">Selected folder</span>
+                <strong>{selectedFolder.name}</strong>
               </div>
-            )}
-          </div>
-        )}
-
-        {selectedDriveFile && (
-          <p className="selection-mode-hint">
-            Google Drive video selected. Local video upload is disabled; clear the Drive selection to switch sources.
-          </p>
-        )}
-        {file && (
-          <p className="selection-mode-hint">
-            Local video selected. Google Drive selection is disabled; remove this video to switch sources.
-          </p>
-        )}
-
-        {driveMessage && (
-          <p role="status" className="notice notice-neutral drive-notice">{driveMessage}</p>
-        )}
-
-        {localExistingTest && (
-          <div className="notice notice-success existing-test-notice" role="status">
-            <p>
-              A test specification already exists for <strong>{file?.name}</strong> as{" "}
-              <strong>{localExistingTest.name}</strong>. Duplicate generation is not needed.
-            </p>
-            <div className="existing-test-actions">
-              <button type="button" className="button button-secondary" onClick={() => onReviewGeneratedFile(localExistingTest)}>
-                View existing test
-              </button>
-              <span>You can still upload again if you intend to regenerate it.</span>
-            </div>
-          </div>
-        )}
-
-        {selectedDriveExistingTest && selectedDriveFile && (
-          <div className="notice notice-success existing-test-notice" role="status">
-            <p>
-              A test specification already exists for <strong>{selectedDriveFile.name}</strong> as{" "}
-              <strong>{selectedDriveExistingTest.name}</strong>. Duplicate generation is not needed.
-            </p>
-            <div className="existing-test-actions">
-              <button type="button" className="button button-secondary" onClick={() => onReviewGeneratedFile(selectedDriveExistingTest)}>
-                View existing test
-              </button>
-              <span>You can still trigger this video again if you intend to regenerate it.</span>
-            </div>
-          </div>
-        )}
-
-        {folderExistingTests.length > 0 && (
-          <div className="notice notice-success existing-test-notice" role="status">
-            <p>Existing test specifications were found for videos in this folder. Duplicate generation is not needed for these videos.</p>
-            <ul className="existing-test-list">
-              {folderExistingTests.map(({ videoName, testFile }) => (
-                <li key={`${videoName}:${testFile.name}`}>
-                  <span><strong>{videoName}</strong> → {testFile.name}</span>
-                  <button type="button" className="button button-secondary" onClick={() => onReviewGeneratedFile(testFile)}>
-                    View test
+              {selectedDriveFile && (
+                <div className="min-w-0">
+                  <span className="selection-label">Selected video</span>
+                  <strong className="truncate" title={selectedDriveFile.name}>{selectedDriveFile.name}</strong>
+                  {(selectedDriveFile.size || selectedDriveFile.type || selectedDriveFile.mimeType) && (
+                    <span className="selection-meta">
+                      {selectedDriveFile.size
+                        ? typeof selectedDriveFile.size === "number"
+                          ? formatBytes(selectedDriveFile.size)
+                          : selectedDriveFile.size
+                        : ""}
+                      {selectedDriveFile.size && (selectedDriveFile.type || selectedDriveFile.mimeType) ? " · " : ""}
+                      {selectedDriveFile.mimeType || selectedDriveFile.type || ""}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    className="text-button"
+                    onClick={() => selectDriveFile("")}
+                    disabled={uploading}
+                  >
+                    Clear Drive selection
                   </button>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-
-        <div
-          role="button"
-          tabIndex={0}
-          aria-disabled={localSelectionDisabled}
-          aria-label="Choose or drop a video file"
-          onClick={openPicker}
-          onKeyDown={onZoneKey}
-          onDragEnter={onDragEnter}
-          onDragLeave={onDragLeave}
-          onDragOver={onDragOver}
-          onDrop={onDrop}
-          className={`dropzone${isDragging ? " is-dragging" : ""}`}
-        >
-          <svg aria-hidden className="dropzone-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 10.5l4.72-4.72a.75.75 0 011.28.53v11.38a.75.75 0 01-1.28.53l-4.72-4.72M4.5 18.75h9a2.25 2.25 0 002.25-2.25v-9a2.25 2.25 0 00-2.25-2.25h-9A2.25 2.25 0 002.25 7.5v9a2.25 2.25 0 002.25 2.25z" />
-          </svg>
-          <p className="dropzone-prompt">
-            <strong>Click to choose</strong> or drag a video here
-          </p>
-          <p className="helper-text">MP4, MOV, WEBM, MKV, AVI · up to {MAX_UPLOAD_MB} MB</p>
-          <input ref={inputRef} type="file" accept={ACCEPT} className="hidden" onChange={onInputChange} disabled={localSelectionDisabled} />
-        </div>
-
-        {file && (
-          <div className="file-summary">
-            <div className="min-w-0">
-              <p className="file-name truncate" title={file.name}>{file.name}</p>
-              <p className="file-meta">
-                {formatBytes(file.size)} · {file.type || getExtension(file.name).slice(1).toUpperCase() || "video"}
-              </p>
+                </div>
+              )}
             </div>
-            {!uploading && status !== "success" && (
-              <button type="button" onClick={reset} className="text-button">
-                Remove
+          )}
+
+          {selectedDriveFile && (
+            <p className="selection-mode-hint">
+              <strong>Google Drive selected.</strong> Clear the selection to switch to a local video.
+            </p>
+          )}
+
+          {driveMessage && (
+            <p role="status" className="notice notice-neutral drive-notice">{driveMessage}</p>
+          )}
+
+          {selectedDriveExistingTest && selectedDriveFile && (
+            <div className="notice notice-warning existing-test-notice" role="status">
+              <p>
+                <strong>Tests already generated</strong>
+                A specification for <strong>{selectedDriveFile.name}</strong> already exists as{" "}
+                <strong>{selectedDriveExistingTest.name}</strong>. Duplicate generation is not needed.
+              </p>
+              <div className="existing-test-actions">
+                <button type="button" className="button button-secondary" onClick={() => onReviewGeneratedFile(selectedDriveExistingTest)}>
+                  View existing test
+                </button>
+                <span>You can still trigger this video again if you intend to regenerate it.</span>
+              </div>
+            </div>
+          )}
+
+          {folderExistingTests.length > 0 && (
+            <div className="notice notice-warning existing-test-notice" role="status">
+              <p><strong>Existing tests found in this folder.</strong> Duplicate generation is not needed for these videos.</p>
+              <ul className="existing-test-list">
+                {folderExistingTests.map(({ videoName, testFile }) => (
+                  <li key={`${videoName}:${testFile.name}`}>
+                    <span><strong>{videoName}</strong> → {testFile.name}</span>
+                    <button type="button" className="button button-secondary" onClick={() => onReviewGeneratedFile(testFile)}>
+                      View test
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </section>
+
+        <div className="upload-source-divider" aria-hidden="true"><span>OR</span></div>
+
+        <section className="upload-source-section local-upload-section" aria-labelledby="local-source-title">
+          <div className="upload-section-heading">
+            <span className="upload-step-number" aria-hidden="true">02</span>
+            <div>
+              <h3 id="local-source-title">Upload from your device</h3>
+              <p>Choose a video file or drag it into the area below.</p>
+            </div>
+          </div>
+
+          {file && (
+            <p className="selection-mode-hint">
+              <strong>Local video selected.</strong> Remove it to switch to Google Drive.
+            </p>
+          )}
+
+          <div
+            role="button"
+            tabIndex={0}
+            aria-disabled={localSelectionDisabled}
+            aria-label="Choose or drop a video file"
+            onClick={openPicker}
+            onKeyDown={onZoneKey}
+            onDragEnter={onDragEnter}
+            onDragLeave={onDragLeave}
+            onDragOver={onDragOver}
+            onDrop={onDrop}
+            className={`dropzone${isDragging ? " is-dragging" : ""}`}
+          >
+            <svg aria-hidden className="dropzone-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 10.5l4.72-4.72a.75.75 0 011.28.53v11.38a.75.75 0 01-1.28.53l-4.72-4.72M4.5 18.75h9a2.25 2.25 0 002.25-2.25v-9a2.25 2.25 0 00-2.25-2.25h-9A2.25 2.25 0 002.25 7.5v9a2.25 2.25 0 002.25 2.25z" />
+            </svg>
+            <p className="dropzone-prompt">
+              <strong>Browse files</strong> or drag and drop a video
+            </p>
+            <p className="helper-text">MP4, MOV, WEBM, MKV, AVI · up to {MAX_UPLOAD_MB} MB</p>
+            <input ref={inputRef} type="file" accept={ACCEPT} className="hidden" onChange={onInputChange} disabled={localSelectionDisabled} />
+          </div>
+
+          {file && (
+            <div className="file-summary">
+              <div className="file-summary-icon" aria-hidden="true">VIDEO</div>
+              <div className="min-w-0">
+                <p className="file-name truncate" title={file.name}>{file.name}</p>
+                <p className="file-meta">
+                  {formatBytes(file.size)} · {file.type || getExtension(file.name).slice(1).toUpperCase() || "video"}
+                </p>
+              </div>
+              {!uploading && status !== "success" && (
+                <button type="button" onClick={reset} className="text-button">
+                  Remove
+                </button>
+              )}
+            </div>
+          )}
+
+          {localExistingTest && (
+            <div className="notice notice-warning existing-test-notice" role="status">
+              <p>
+                <strong>Tests already generated</strong>
+                A specification for <strong>{file?.name}</strong> already exists as{" "}
+                <strong>{localExistingTest.name}</strong>. Duplicate generation is not needed.
+              </p>
+              <div className="existing-test-actions">
+                <button type="button" className="button button-secondary" onClick={() => onReviewGeneratedFile(localExistingTest)}>
+                  View existing test
+                </button>
+                <span>You can still upload again if you intend to regenerate it.</span>
+              </div>
+            </div>
+          )}
+
+          {uploading && (
+            <div className="progress-block" aria-live="polite">
+              {selectedDriveFile ? (
+                <>
+                  <div className="progress-labels">
+                    <span>Sending video to the workflow…</span>
+                  </div>
+                  <div className="progress-track is-indeterminate" role="status" aria-label="Sending selected video to the workflow">
+                    <div className="progress-value" />
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="progress-labels">
+                    <span>{progress < 99 ? "Uploading…" : "Waiting for server…"}</span>
+                    <span>{progress}%</span>
+                  </div>
+                  <div className="progress-track" role="progressbar" aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100}>
+                    <div className="progress-value" style={{ width: `${progress}%` }} />
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+          {message && (
+            <p
+              role={status === "error" ? "alert" : "status"}
+              className={`notice ${
+                status === "error" ? "notice-error" : status === "success" ? "notice-success" : "notice-neutral"
+              }`}
+            >
+              {message}
+            </p>
+          )}
+        </section>
+
+        {!(uploading && selectedDriveFile) && (
+          <div className="upload-actions upload-actions-primary">
+            {uploading ? (
+              <button type="button" onClick={cancel} className="button button-secondary">
+                Cancel
+              </button>
+            ) : status === "success" ? (
+              <button type="button" onClick={reset} className="button button-secondary">
+                Upload another
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={upload}
+                disabled={!file && !selectedDriveFile}
+                className="button button-primary"
+              >
+                {localExistingTest || selectedDriveExistingTest
+                  ? "Upload / trigger again"
+                  : selectedDriveFile
+                    ? "Send to workflow"
+                    : file
+                      ? "Upload video"
+                      : "Select a video to continue"}
               </button>
             )}
           </div>
         )}
-
-        {uploading && (
-          <div className="progress-block" aria-live="polite">
-            <div className="progress-labels">
-              <span>{progress < 99 ? "Uploading…" : "Waiting for server…"}</span>
-              <span>{progress}%</span>
-            </div>
-            <div className="progress-track" role="progressbar" aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100}>
-              <div className="progress-value" style={{ width: `${progress}%` }} />
-            </div>
-          </div>
-        )}
-
-        {message && (
-          <p
-            role={status === "error" ? "alert" : "status"}
-            className={`notice ${
-              status === "error" ? "notice-error" : status === "success" ? "notice-success" : "notice-neutral"
-            }`}
-          >
-            {message}
-          </p>
-        )}
-
-        <div className="upload-actions">
-          {uploading ? (
-            <button type="button" onClick={cancel} className="button button-secondary">
-              Cancel
-            </button>
-          ) : status === "success" ? (
-            <button type="button" onClick={reset} className="button button-secondary">
-              Upload another
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={upload}
-              disabled={!file && !selectedDriveFile}
-              className="button button-primary"
-            >
-              {localExistingTest || selectedDriveExistingTest ? "Upload / trigger again" : "Upload video"}
-            </button>
-          )}
-        </div>
       </div>
     </section>
   );

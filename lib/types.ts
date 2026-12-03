@@ -30,7 +30,8 @@ export type ActivityCategory =
   | "download"
   | "copy"
   | "folder"
-  | "pipeline";
+  | "pipeline"
+  | "execution";
 
 export type ActivityStatus = "started" | "success" | "error" | "info";
 
@@ -56,6 +57,9 @@ export interface DashboardKpis {
   otherCount: number;
   videosTriggeredToday: number;
   totalVideosProcessed: number;
+  playwrightRunCount: number;
+  playwrightPassedCount: number;
+  playwrightFailedCount: number;
   pipelineStatus: PipelineStatus;
   lastUpdated: string | null;
 }

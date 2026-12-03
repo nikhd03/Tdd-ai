@@ -4,38 +4,45 @@ import { useEffect, useState } from "react";
 import { ApiError, getTestFile } from "@/lib/api";
 import { summarizeTestCategories, type TestCategorySummary } from "@/lib/generated-test-utils";
 import type { ActivityEvent, TestFileInfo } from "@/lib/types";
+import PlaywrightRunnerPanel from "@/components/PlaywrightRunnerPanel";
+import ExecutionResultsView from "@/components/ExecutionResultsView";
+import type { PlaywrightRunResult } from "@/lib/playwright-webhook";
 import CloseButton from "@/components/CloseButton";
 
 interface TestCategorySummaryModalProps {
   file: TestFileInfo;
   onClose: () => void;
   onOpenCode: (file: TestFileInfo) => void;
+  onExecutionComplete: (result: PlaywrightRunResult) => void;
   onActivity?: (event: Omit<ActivityEvent, "id" | "timestamp">) => void;
 }
 
 type SummaryState =
   | { kind: "loading" }
-  | { kind: "ready"; summary: TestCategorySummary }
+  | { kind: "ready"; summary: TestCategorySummary; code: string }
   | { kind: "error"; message: string };
 
 export default function TestCategorySummaryModal({
   file,
   onClose,
   onOpenCode,
+  onExecutionComplete,
   onActivity,
 }: TestCategorySummaryModalProps) {
   const [state, setState] = useState<SummaryState>({ kind: "loading" });
+  const [executionResult, setExecutionResult] = useState<PlaywrightRunResult | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
     setState({ kind: "loading" });
+    setExecutionResult(null);
 
     getTestFile(file.name, controller.signal)
       .then(({ content }) => {
         if (controller.signal.aborted) return;
         const summary = summarizeTestCategories(file.name, content);
-        setState({ kind: "ready", summary });
+        setState({ kind: "ready", summary, code: content });
         onActivity?.({
           category: "view",
           status: "success",
@@ -94,7 +101,7 @@ export default function TestCategorySummaryModal({
           <CloseButton label="Close category breakdown" onClick={onClose} />
         </header>
 
-        <div className="category-summary-content" aria-live="polite">
+        <div className="category-summary-content">
           {state.kind === "loading" && (
             <div className="empty-state">
               <p className="empty-state-title">Analyzing test cases…</p>
@@ -117,27 +124,78 @@ export default function TestCategorySummaryModal({
             </div>
           )}
 
-          {state.kind === "ready" && state.summary.total === 0 && (
-            <div className="empty-state">
-              <p className="empty-state-title">No test cases found</p>
-              <p className="empty-state-copy">This file loaded successfully, but no test declarations or scenarios were detected.</p>
-            </div>
-          )}
-
-          {state.kind === "ready" && state.summary.total > 0 && (
+          {state.kind === "ready" && (
             <>
-              <div className="category-summary-total">
-                <span>Total test cases</span>
-                <strong>{state.summary.total}</strong>
-              </div>
-              <ul className="category-summary-list">
-                {state.summary.categories.map(({ category, count }) => (
-                  <li key={category}>
-                    <span>{category}</span>
-                    <strong>{count}</strong>
-                  </li>
-                ))}
-              </ul>
+              {state.summary.total === 0 ? (
+                <div className="empty-state">
+                  <p className="empty-state-title">No test cases found</p>
+                  <p className="empty-state-copy">This file loaded successfully, but no test declarations or scenarios were detected.</p>
+                </div>
+              ) : (
+                <section className="category-overview" aria-labelledby="category-overview-title">
+                  <header className="category-breakdown-header">
+                    <div>
+                      <p className="category-summary-kicker">TEST ANALYSIS</p>
+                      <h3 id="category-overview-title">Coverage by category</h3>
+                    </div>
+                    <span className="category-breakdown-count">
+                      {state.summary.categories.length} categories
+                    </span>
+                  </header>
+                  <div className="category-summary-total">
+                    <div className="category-summary-total-main">
+                      <span className="category-summary-total-label">Total test cases</span>
+                      <div className="category-summary-total-value">
+                        <strong>{state.summary.total}</strong>
+                        <span>identified in this generated spec</span>
+                      </div>
+                    </div>
+                    <div className="category-total-aside">
+                      <span>Categories with tests</span>
+                      <strong>{state.summary.categories.filter(({ count }) => count > 0).length}</strong>
+                    </div>
+                  </div>
+                  <ul className="category-summary-list" aria-label="Test cases by category">
+                    {state.summary.categories.map(({ category, count }) => {
+                      const percentage = Math.round((count / state.summary.total) * 100);
+                      return (
+                        <li className="category-summary-card" key={category}>
+                          <div className="category-summary-card-top">
+                            <div className="category-summary-card-copy">
+                              <span className="category-summary-dot" aria-hidden="true" />
+                              <span className="category-summary-name">{category}</span>
+                            </div>
+                            <strong className="category-summary-count">{count}</strong>
+                          </div>
+                          <div className="category-summary-card-meta">
+                            <span>{count === 1 ? "1 test case" : `${count} test cases`}</span>
+                            <span>{percentage}% of total</span>
+                          </div>
+                          <div
+                            className="category-summary-progress"
+                            role="progressbar"
+                            aria-label={`${category}: ${count} test cases`}
+                            aria-valuemin={0}
+                            aria-valuemax={100}
+                            aria-valuenow={percentage}
+                          >
+                            <span style={{ width: `${percentage}%` }} />
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </section>
+              )}
+              <PlaywrightRunnerPanel
+                initialFileName={file.name}
+                initialCode={state.code}
+                onExecutionComplete={(result) => {
+                  setExecutionResult(result);
+                  onExecutionComplete(result);
+                }}
+              />
+              <ExecutionResultsView result={executionResult} />
             </>
           )}
         </div>

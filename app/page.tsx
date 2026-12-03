@@ -22,6 +22,7 @@ import type {
   PipelineStatus,
   TestFileInfo,
 } from "@/lib/types";
+import type { PlaywrightRunResult } from "@/lib/playwright-webhook";
 
 export default function DashboardPage() {
   const [selected, setSelected] = useState<TestFileInfo | null>(null);
@@ -37,6 +38,9 @@ export default function DashboardPage() {
     otherCount: 0,
     videosTriggeredToday: 0,
     totalVideosProcessed: 0,
+    playwrightRunCount: 0,
+    playwrightPassedCount: 0,
+    playwrightFailedCount: 0,
     pipelineStatus: "Syncing",
     lastUpdated: null,
   });
@@ -169,6 +173,29 @@ export default function DashboardPage() {
     setRefreshSignal((n) => n + 1);
   }, []);
 
+  const handleExecutionComplete = useCallback((result: PlaywrightRunResult) => {
+    setKpis((current) => ({
+      ...current,
+      playwrightRunCount: current.playwrightRunCount + 1,
+      playwrightPassedCount: current.playwrightPassedCount + result.summary.passed,
+      playwrightFailedCount: current.playwrightFailedCount + result.summary.failed,
+    }));
+    handleActivity({
+      category: "execution",
+      status: result.summary.failed > 0 ? "error" : "success",
+      source: "VM Server",
+      title: result.summary.failed > 0 ? "Playwright test run completed with failures" : "Playwright test run passed",
+      message: `${result.fileName} · ${result.summary.passed} passed · ${result.summary.failed} failed`,
+      metadata: {
+        fileName: result.fileName,
+        targetUrl: result.targetUrl,
+        total: result.summary.total,
+        passed: result.summary.passed,
+        failed: result.summary.failed,
+      },
+    });
+  }, [handleActivity]);
+
   const toggleTheme = useCallback(() => {
     const nextDarkMode = !darkMode;
     document.documentElement.dataset.themeMode = nextDarkMode ? "dark" : "light";
@@ -261,9 +288,11 @@ export default function DashboardPage() {
       </main>
       {summaryFile && (
         <TestCategorySummaryModal
+          key={summaryFile.name}
           file={summaryFile}
           onClose={handleSummaryClose}
           onOpenCode={handleSummaryOpenCode}
+          onExecutionComplete={handleExecutionComplete}
           onActivity={handleActivity}
         />
       )}

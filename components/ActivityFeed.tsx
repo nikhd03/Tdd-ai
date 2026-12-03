@@ -3,7 +3,7 @@ import { clearActivities } from "@/lib/activity";
 import { formatRelative } from "@/lib/format";
 import type { ActivityEvent } from "@/lib/types";
 
-type FeedFilter = "All" | "Uploads" | "Generated" | "Errors";
+type FeedFilter = "All" | "Uploads" | "Generated" | "Runs" | "Errors";
 
 interface ActivityFeedProps {
   events: ActivityEvent[];
@@ -12,12 +12,13 @@ interface ActivityFeedProps {
 
 export default function ActivityFeed({ events, onClear }: ActivityFeedProps) {
   const [filter, setFilter] = useState<FeedFilter>("All");
-  const filters: FeedFilter[] = ["All", "Uploads", "Generated", "Errors"];
+  const filters: FeedFilter[] = ["All", "Uploads", "Generated", "Runs", "Errors"];
 
   const filtered = useMemo(() => {
     if (filter === "All") return events;
     if (filter === "Uploads") return events.filter((event) => event.category === "upload");
     if (filter === "Generated") return events.filter((event) => event.category === "generated");
+    if (filter === "Runs") return events.filter((event) => event.category === "execution");
     return events.filter((event) => event.category === "error" || event.status === "error");
   }, [events, filter]);
 

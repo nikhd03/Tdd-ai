@@ -44,6 +44,14 @@ export default function KpiBar({ kpis }: KpiBarProps) {
       </article>
 
       <article className="kpi-card">
+        <span className="kpi-label">Playwright runs</span>
+        <strong className="kpi-value">{kpis.playwrightRunCount}</strong>
+        <span className="kpi-caption">
+          {kpis.playwrightPassedCount} passed · {kpis.playwrightFailedCount} failed
+        </span>
+      </article>
+
+      <article className="kpi-card">
         <span className="kpi-label">Pipeline status</span>
         <div className="kpi-status-row">
           <span className={`kpi-status-dot ${statusTone}`} />
