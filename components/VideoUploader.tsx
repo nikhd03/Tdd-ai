@@ -56,6 +56,22 @@ function isVideoDriveItem(file: DriveItem): boolean {
     || ALLOWED_EXTENSIONS.includes(getExtension(file.name));
 }
 
+function isValidWorkflowUrl(value: string): boolean {
+  try {
+    const url = new URL(value.trim());
+    return (url.protocol === "http:" || url.protocol === "https:")
+      && Boolean(url.hostname)
+      && !url.username
+      && !url.password;
+  } catch {
+    return false;
+  }
+}
+
+function isValidWorkflowEmail(value: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
+}
+
 function messageFromResponse(xhr: XMLHttpRequest): { data: unknown; message: string | null } {
   const text = xhr.responseText ?? "";
   try {
@@ -86,6 +102,9 @@ export default function VideoUploader({
   const [files, setFiles] = useState<DriveItem[]>([]);
   const [selectedFolder, setSelectedFolder] = useState<DriveItem | null>(null);
   const [selectedDriveFile, setSelectedDriveFile] = useState<DriveItem | null>(null);
+  const [workflowUrl, setWorkflowUrl] = useState("");
+  const [workflowName, setWorkflowName] = useState("");
+  const [workflowEmail, setWorkflowEmail] = useState("");
   const [folderLoading, setFolderLoading] = useState(true);
   const [fileLoading, setFileLoading] = useState(false);
   const [driveMessage, setDriveMessage] = useState<string | null>(null);
@@ -228,6 +247,9 @@ export default function VideoUploader({
     if (driveSelectionDisabled) return;
     const driveFile = files.find((item) => item.id === fileId) ?? null;
     setSelectedDriveFile(driveFile);
+    setWorkflowUrl("");
+    setWorkflowName("");
+    setWorkflowEmail("");
     setDriveMessage(null);
     if (driveFile) setFile(null);
   };
@@ -243,6 +265,9 @@ export default function VideoUploader({
       return;
     }
     setFile(candidate);
+    setWorkflowUrl("");
+    setWorkflowName("");
+    setWorkflowEmail("");
     setSelectedFolder(null);
     setFiles([]);
     setStatus("idle");
@@ -297,6 +322,11 @@ export default function VideoUploader({
 
   const upload = () => {
     if (selectedDriveFile) {
+      if (!isValidWorkflowUrl(workflowUrl) || !workflowName.trim() || !isValidWorkflowEmail(workflowEmail)) {
+        setDriveMessage("Enter a valid website URL, your name, and a valid email address.");
+        return;
+      }
+
       setStatus("uploading");
       setProgress(0);
       setDriveMessage(null);
@@ -321,6 +351,9 @@ export default function VideoUploader({
         body: JSON.stringify({
           id: selectedDriveFile.id,
           name: selectedDriveFile.name,
+          url: workflowUrl.trim(),
+          userName: workflowName.trim(),
+          email: workflowEmail.trim(),
         }),
       })
         .then(async (response) => {
@@ -463,6 +496,9 @@ export default function VideoUploader({
   const reset = () => {
     setFile(null);
     setSelectedDriveFile(null);
+    setWorkflowUrl("");
+    setWorkflowName("");
+    setWorkflowEmail("");
     setStatus("idle");
     setProgress(0);
     setMessage(null);
@@ -580,9 +616,68 @@ export default function VideoUploader({
           )}
 
           {selectedDriveFile && (
-            <p className="selection-mode-hint">
-              <strong>Google Drive selected.</strong> Clear the selection to switch to a local video.
-            </p>
+            <div className="field-block workflow-url-field">
+              <label className="field-label" htmlFor="workflow-url">Website URL to test</label>
+              <input
+                id="workflow-url"
+                className="input"
+                type="url"
+                value={workflowUrl}
+                onChange={(event) => {
+                  setWorkflowUrl(event.target.value);
+                  setDriveMessage(null);
+                }}
+                placeholder="https://example.com"
+                autoComplete="url"
+                disabled={uploading}
+                aria-describedby="workflow-url-help"
+              />
+              <p id="workflow-url-help" className="helper-text">
+                Enter the site URL for the workflow. Do not include account credentials.
+              </p>
+            </div>
+          )}
+
+          {selectedDriveFile && (
+            <>
+              <div className="drive-select-grid">
+                <div className="field-block">
+                  <label className="field-label" htmlFor="workflow-name">Your name</label>
+                  <input
+                    id="workflow-name"
+                    className="input"
+                    type="text"
+                    value={workflowName}
+                    onChange={(event) => {
+                      setWorkflowName(event.target.value);
+                      setDriveMessage(null);
+                    }}
+                    placeholder="Your name"
+                    autoComplete="name"
+                    disabled={uploading}
+                  />
+                </div>
+                <div className="field-block">
+                  <label className="field-label" htmlFor="workflow-email">Email address</label>
+                  <input
+                    id="workflow-email"
+                    className="input"
+                    type="email"
+                    value={workflowEmail}
+                    onChange={(event) => {
+                      setWorkflowEmail(event.target.value);
+                      setDriveMessage(null);
+                    }}
+                    placeholder="you@example.com"
+                    autoComplete="email"
+                    disabled={uploading}
+                  />
+                </div>
+              </div>
+              <p className="selection-mode-hint">
+                <strong>Google Drive selected.</strong> Clear the selection to switch to a local video.
+              </p>
+            </>
           )}
 
           {driveMessage && (
@@ -746,7 +841,11 @@ export default function VideoUploader({
               <button
                 type="button"
                 onClick={upload}
-                disabled={!file && !selectedDriveFile}
+                disabled={selectedDriveFile
+                  ? !isValidWorkflowUrl(workflowUrl)
+                    || !workflowName.trim()
+                    || !isValidWorkflowEmail(workflowEmail)
+                  : !file}
                 className="button button-primary"
               >
                 {localExistingTest || selectedDriveExistingTest
