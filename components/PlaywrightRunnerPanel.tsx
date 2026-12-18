@@ -2,6 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import {
+  getAllowedPlaywrightTargetHostnames,
   isAllowedPlaywrightTargetUrl,
   PlaywrightWebhookError,
   runPlaywrightSpecViaWebhook,
@@ -17,7 +18,7 @@ interface PlaywrightRunnerPanelProps {
 function validateTargetUrl(value: string): string | null {
   if (!value.trim()) return "Enter a valid http:// or https:// target URL.";
   if (!isAllowedPlaywrightTargetUrl(value)) {
-    return "Use the authorized QA host dt-app-v2-qa.oomnieye.com with HTTP or HTTPS.";
+    return `Use an authorized HTTP or HTTPS host: ${getAllowedPlaywrightTargetHostnames().join(", ")}.`;
   }
   return null;
 }
@@ -78,7 +79,7 @@ export default function PlaywrightRunnerPanel({
       <header className="panel-header">
         <div className="panel-header-copy">
           <h2 id="runner-title" className="card-title">Playwright test runner</h2>
-          <p className="panel-meta">Run the selected generated spec against the authorized QA environment.</p>
+          <p className="panel-meta">Run the selected generated spec against an authorized environment.</p>
         </div>
       </header>
 
@@ -114,7 +115,9 @@ export default function PlaywrightRunnerPanel({
               autoComplete="url"
               disabled={running}
             />
-            <p className="runner-helper">Authorized target: dt-app-v2-qa.oomnieye.com</p>
+            <p className="runner-helper">
+              Authorized targets: {getAllowedPlaywrightTargetHostnames().join(", ")}
+            </p>
           </div>
         </div>
 
@@ -147,7 +150,11 @@ export default function PlaywrightRunnerPanel({
               </>
             ) : "Run Playwright tests"}
           </button>
-          {running && <span className="runner-helper" role="status">The browser test run is in progress. This may take a little while.</span>}
+          {running && (
+            <span className="runner-helper" role="status">
+              Waiting for the Playwright webhook to return results. This can take around 10 minutes…
+            </span>
+          )}
         </div>
       </form>
     </section>

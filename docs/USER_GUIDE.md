@@ -86,6 +86,7 @@ The “updated” time in **Generated tests** and the KPI’s “Last sync” re
    - **Download Link** → **Copy Link** copies the same-origin dashboard download URL. It can be shared with someone who can access that dashboard deployment and its VM service.
    - **Download** starts a file download.
 5. The viewer also has **Download File**. If the file content is already loaded, the browser saves that content; otherwise the dashboard requests the VM download endpoint.
+6. Open **Test category breakdown** to review category counts and run the selected spec. The target URL must use an authorized hostname. The dashboard keeps **Run Playwright tests** in its waiting state (a run can take around 10 minutes) until the run webhook returns. While the category breakdown is visible, the dashboard also sends the selected filename to the saved-results webhook every 10 seconds; polling pauses while the tab is hidden and stops when the modal closes. **Execution results** displays the saved run headline, pass/fail/skipped totals, pass rate, category counts, test names, and failure details when the webhook provides them.
 
 The standalone `/view` page needs a `file` query parameter. A link opened without a filename displays a prompt; a filename not found in the VM file list displays an unavailable-file message. Shared links still depend on the receiving user being able to reach the dashboard and configured VM.
 

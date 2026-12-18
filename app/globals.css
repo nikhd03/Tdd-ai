@@ -389,10 +389,24 @@ pre {
   color: var(--danger);
 }
 
+.execution-headline {
+  margin: 0;
+  padding: 0 16px 8px;
+  color: var(--text-main);
+  font-weight: 600;
+}
+
+.execution-run-meta {
+  margin: 0;
+  padding: 0 16px 12px;
+  color: var(--text-secondary);
+  font-size: var(--font-size-caption);
+}
+
 .execution-summary {
   padding: 16px;
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(90px, 1fr));
   gap: 8px;
   border-bottom: 1px solid var(--border-light);
 }
@@ -425,6 +439,10 @@ pre {
   color: var(--danger);
 }
 
+.execution-summary-skipped strong {
+  color: var(--text-secondary);
+}
+
 .execution-categories {
   padding: 16px;
   display: grid;
@@ -444,6 +462,12 @@ pre {
   color: var(--text-main);
   font-size: var(--h5-size);
   font-weight: 600;
+}
+
+.execution-category-counts {
+  margin: 4px 0 0;
+  color: var(--text-secondary);
+  font-size: var(--font-size-caption);
 }
 
 .execution-test-group {
@@ -488,6 +512,23 @@ pre {
   margin: 4px 0 0;
   color: var(--danger);
   font-size: var(--font-size-caption);
+  white-space: pre-wrap;
+}
+
+.execution-test-failed details {
+  margin-top: 8px;
+  color: var(--text-secondary);
+  font-size: var(--font-size-caption);
+}
+
+.execution-test-failed details summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.execution-test-failed pre {
+  margin: 6px 0 0;
+  overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
 

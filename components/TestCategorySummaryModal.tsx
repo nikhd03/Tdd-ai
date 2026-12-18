@@ -6,7 +6,11 @@ import { summarizeTestCategories, type TestCategorySummary } from "@/lib/generat
 import type { ActivityEvent, TestFileInfo } from "@/lib/types";
 import PlaywrightRunnerPanel from "@/components/PlaywrightRunnerPanel";
 import ExecutionResultsView from "@/components/ExecutionResultsView";
-import type { PlaywrightRunResult } from "@/lib/playwright-webhook";
+import {
+  getPlaywrightResultForFile,
+  PLAYWRIGHT_RESULT_POLL_INTERVAL_MS,
+  type PlaywrightRunResult,
+} from "@/lib/playwright-webhook";
 import CloseButton from "@/components/CloseButton";
 
 interface TestCategorySummaryModalProps {
@@ -31,6 +35,8 @@ export default function TestCategorySummaryModal({
 }: TestCategorySummaryModalProps) {
   const [state, setState] = useState<SummaryState>({ kind: "loading" });
   const [executionResult, setExecutionResult] = useState<PlaywrightRunResult | null>(null);
+  const [resultPollPending, setResultPollPending] = useState(true);
+  const [resultPollError, setResultPollError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
@@ -64,6 +70,69 @@ export default function TestCategorySummaryModal({
 
     return () => controller.abort();
   }, [file.name, file.modifiedAt, file.size, onActivity, reloadKey]);
+
+  useEffect(() => {
+    let disposed = false;
+    let polling = false;
+    let timer: number | null = null;
+    let activeController: AbortController | null = null;
+
+    const pollForResult = async () => {
+      if (disposed || document.visibilityState !== "visible" || polling) return;
+      polling = true;
+      const controller = new AbortController();
+      activeController = controller;
+      setResultPollPending(true);
+
+      try {
+        const result = await getPlaywrightResultForFile(file.name, controller.signal);
+        if (!disposed) {
+          setResultPollError(null);
+          if (result) setExecutionResult(result);
+        }
+      } catch (reason) {
+        if (!disposed && !controller.signal.aborted) {
+          setResultPollError(
+            reason instanceof Error ? reason.message : "Could not load saved test results.",
+          );
+        }
+      } finally {
+        polling = false;
+        if (activeController === controller) activeController = null;
+        if (!disposed) {
+          setResultPollPending(false);
+          if (document.visibilityState === "visible") {
+            timer = window.setTimeout(
+              () => void pollForResult(),
+              PLAYWRIGHT_RESULT_POLL_INTERVAL_MS,
+            );
+          }
+        }
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+      if (document.visibilityState === "hidden") {
+        activeController?.abort();
+      } else if (!polling) {
+        void pollForResult();
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    void pollForResult();
+
+    return () => {
+      disposed = true;
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      if (timer !== null) window.clearTimeout(timer);
+      activeController?.abort();
+    };
+  }, [file.name]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -195,7 +264,11 @@ export default function TestCategorySummaryModal({
                   onExecutionComplete(result);
                 }}
               />
-              <ExecutionResultsView result={executionResult} />
+              <ExecutionResultsView
+                result={executionResult}
+                resultPending={resultPollPending}
+                resultError={resultPollError}
+              />
             </>
           )}
         </div>
