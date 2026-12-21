@@ -2,8 +2,10 @@
 
 import { useEffect, useState } from "react";
 import CodeViewer from "@/components/CodeViewer";
+import TestCategorySummaryModal from "@/components/TestCategorySummaryModal";
 import { ApiError, listTestFiles } from "@/lib/api";
 import type { TestFileInfo } from "@/lib/types";
+import type { PlaywrightRunResult } from "@/lib/playwright-webhook";
 
 interface StandaloneFileViewerProps {
   filename: string;
@@ -12,6 +14,7 @@ interface StandaloneFileViewerProps {
 
 export default function StandaloneFileViewer({ filename, autoDownload }: StandaloneFileViewerProps) {
   const [file, setFile] = useState<TestFileInfo | null>(null);
+  const [summaryFile, setSummaryFile] = useState<TestFileInfo | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -49,11 +52,24 @@ export default function StandaloneFileViewer({ filename, autoDownload }: Standal
   return (
     <main className="standalone-view-page">
       {file ? (
-        <CodeViewer file={file} autoDownload={autoDownload} />
+        <CodeViewer
+          file={file}
+          autoDownload={autoDownload}
+          onRunPlaywright={setSummaryFile}
+        />
       ) : (
         <section className="panel standalone-view-state" aria-live="polite">
           {loading ? "Loading shared file..." : error ?? "File is unavailable."}
         </section>
+      )}
+      {summaryFile && (
+        <TestCategorySummaryModal
+          key={summaryFile.name}
+          file={summaryFile}
+          onClose={() => setSummaryFile(null)}
+          onOpenCode={() => setSummaryFile(null)}
+          onExecutionComplete={(_result: PlaywrightRunResult) => undefined}
+        />
       )}
     </main>
   );

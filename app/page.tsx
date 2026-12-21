@@ -282,6 +282,7 @@ export default function DashboardPage() {
               modal
               onClose={handleViewerClose}
               onActivity={handleActivity}
+              onRunPlaywright={handleReviewGeneratedFile}
             />
           )}
         </div>
