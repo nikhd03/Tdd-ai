@@ -115,10 +115,6 @@ function isValidWorkflowUrl(value: string): boolean {
   }
 }
 
-function isValidWorkflowEmail(value: string): boolean {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
-}
-
 function messageFromResponse(xhr: XMLHttpRequest): { data: unknown; message: string | null } {
   const text = xhr.responseText ?? "";
   try {
@@ -177,11 +173,18 @@ export default function VideoUploader({
     ? findMatchingTestFile(selectedDriveFile.name, existingFiles)
     : null;
   const folderExistingTests = selectedFolder && !selectedDriveFile
-    ? files.flatMap((driveFile) => {
-        if (!isVideoDriveItem(driveFile)) return [];
-        const testFile = findMatchingTestFile(driveFile.name, existingFiles);
-        return testFile ? [{ videoName: driveFile.name, testFile }] : [];
-      })
+    ? (() => {
+        const seen = new Set<string>();
+        return files.flatMap((driveFile) => {
+          if (!isVideoDriveItem(driveFile)) return [];
+          const testFile = findMatchingTestFile(driveFile.name, existingFiles);
+          if (!testFile) return [];
+          const key = `${driveFile.name}\u0000${testFile.name}`;
+          if (seen.has(key)) return [];
+          seen.add(key);
+          return [{ key, videoName: driveFile.name, testFile }];
+        });
+      })()
     : [];
 
   useEffect(() => () => xhrRef.current?.abort(), []);
@@ -423,8 +426,8 @@ export default function VideoUploader({
 
   const upload = () => {
     if (selectedDriveFile) {
-      if (!isValidWorkflowUrl(workflowUrl) || !workflowName.trim() || !isValidWorkflowEmail(workflowEmail)) {
-        setDriveMessage("Enter a valid website URL, your name, and a valid email address.");
+      if (!isValidWorkflowUrl(workflowUrl) || !workflowName.trim() || !workflowEmail.trim()) {
+        setDriveMessage("Enter a valid website URL, your name, and an email address.");
         return;
       }
 
@@ -827,8 +830,8 @@ export default function VideoUploader({
             <div className="notice notice-warning existing-test-notice" role="status">
               <p><strong>Existing tests found in this folder.</strong> Duplicate generation is not needed for these videos.</p>
               <ul className="existing-test-list">
-                {folderExistingTests.map(({ videoName, testFile }) => (
-                  <li key={`${videoName}:${testFile.name}`}>
+                {folderExistingTests.map(({ key, videoName, testFile }) => (
+                  <li key={key}>
                     <span><strong>{videoName}</strong> → {testFile.name}</span>
                     <button type="button" className="button button-secondary" onClick={() => onReviewGeneratedFile(testFile)}>
                       View test
@@ -967,7 +970,7 @@ export default function VideoUploader({
                 disabled={selectedDriveFile
                   ? !isValidWorkflowUrl(workflowUrl)
                     || !workflowName.trim()
-                    || !isValidWorkflowEmail(workflowEmail)
+                    || !workflowEmail.trim()
                   : !file}
                 className="button button-primary"
               >
