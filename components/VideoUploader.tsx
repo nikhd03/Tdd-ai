@@ -5,6 +5,14 @@ import { formatBytes } from "@/lib/format";
 import type { ActivityEvent, TestFileInfo, UploadStatus } from "@/lib/types";
 import { recordVideoTrigger, syncVideosTriggeredToday } from "@/lib/activity";
 import { findMatchingTestFile } from "@/lib/generated-test-utils";
+import { useWorkflowProgress } from "@/hooks/useWorkflowProgress";
+import WorkflowProgressBar from "@/components/WorkflowProgressBar";
+import {
+  extractExecutionId,
+  GENERATION_STEPS,
+  GENERATION_WORKFLOW_ID,
+  type WorkflowProgress,
+} from "@/lib/workflow-progress";
 
 const UPLOAD_ENDPOINT = process.env.NEXT_PUBLIC_UPLOAD_ENDPOINT ?? "";
 const FIELD_NAME = process.env.NEXT_PUBLIC_UPLOAD_FIELD_NAME || "file";
@@ -34,9 +42,48 @@ interface DriveItem {
   mimeType?: string;
 }
 
+interface GenerationTracking {
+  key: number;
+  executionId: string | null;
+  driveFileId: string | null;
+  fileName: string;
+  source: "Local" | "Google Drive";
+  uploadedFile: File | null;
+  response: unknown;
+}
+
+const UNTRACKED_GENERATION_PROGRESS: WorkflowProgress = {
+  executionId: null,
+  status: "running",
+  percent: 0,
+  lastDone: "",
+  current: "Processing in the workflow",
+  error: null,
+};
+
 function getExtension(name: string): string {
   const i = name.lastIndexOf(".");
   return i >= 0 ? name.slice(i).toLowerCase() : "";
+}
+
+function extractDriveFileId(response: unknown): string | null {
+  const record = (value: unknown): Record<string, unknown> | null => {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+    return value as Record<string, unknown>;
+  };
+  const root = Array.isArray(response)
+    ? record(response.find((item) => record(item) !== null))
+    : record(response);
+  const data = record(root?.data);
+  for (const candidate of [root, data]) {
+    if (!candidate) continue;
+    for (const key of ["id", "fileId", "driveFileId"]) {
+      if (typeof candidate[key] === "string" && candidate[key].trim()) {
+        return candidate[key].trim();
+      }
+    }
+  }
+  return null;
 }
 
 function validateFile(file: File): string | null {
@@ -108,10 +155,20 @@ export default function VideoUploader({
   const [folderLoading, setFolderLoading] = useState(true);
   const [fileLoading, setFileLoading] = useState(false);
   const [driveMessage, setDriveMessage] = useState<string | null>(null);
+  const [generationTracking, setGenerationTracking] = useState<GenerationTracking | null>(null);
 
   const inputRef = useRef<HTMLInputElement>(null);
   const xhrRef = useRef<XMLHttpRequest | null>(null);
   const dragDepth = useRef(0);
+  const generationKey = useRef(0);
+  const completedGenerationKey = useRef<number | null>(null);
+  const generationProgress = useWorkflowProgress({
+    executionId: generationTracking?.executionId,
+    driveFileId: generationTracking?.driveFileId,
+    workflowId: GENERATION_WORKFLOW_ID,
+    enabled: Boolean(generationTracking?.executionId || generationTracking?.driveFileId),
+    maxDurationMs: 30 * 60 * 1000,
+  });
   const uploading = status === "uploading";
   const localSelectionDisabled = uploading || Boolean(selectedDriveFile);
   const driveSelectionDisabled = uploading || Boolean(file);
@@ -128,6 +185,47 @@ export default function VideoUploader({
     : [];
 
   useEffect(() => () => xhrRef.current?.abort(), []);
+
+  const resetGenerationProgress = () => {
+    generationProgress.reset();
+    setGenerationTracking(null);
+  };
+
+  const startGenerationProgress = (tracking: Omit<GenerationTracking, "key">) => {
+    generationProgress.reset();
+    completedGenerationKey.current = null;
+    generationKey.current += 1;
+    setGenerationTracking({ ...tracking, key: generationKey.current });
+  };
+
+  useEffect(() => {
+    if (!generationTracking || !generationProgress.progress) return;
+    const { status, error } = generationProgress.progress;
+    if (status !== "success" && status !== "error") return;
+    if (completedGenerationKey.current === generationTracking.key) return;
+
+    completedGenerationKey.current = generationTracking.key;
+    if (status === "success") {
+      onUploaded?.(generationTracking.uploadedFile, generationTracking.response);
+      onActivity?.({
+        category: "generated",
+        status: "success",
+        source: generationTracking.source,
+        title: "Test generation completed",
+        message: generationTracking.fileName,
+        metadata: { fileName: generationTracking.fileName },
+      });
+    } else {
+      onActivity?.({
+        category: "error",
+        status: "error",
+        source: generationTracking.source,
+        title: "Test generation failed",
+        message: error || `Generation failed for ${generationTracking.fileName}.`,
+        metadata: { fileName: generationTracking.fileName },
+      });
+    }
+  }, [generationProgress.progress, generationTracking, onActivity, onUploaded]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -188,6 +286,7 @@ export default function VideoUploader({
   const selectFolder = async (folderId: string) => {
     if (driveSelectionDisabled) return;
     const folder = folders.find((item) => item.id === folderId) ?? null;
+    if (selectedDriveFile) resetGenerationProgress();
     setSelectedFolder(folder);
     setSelectedDriveFile(null);
     setFiles([]);
@@ -246,6 +345,7 @@ export default function VideoUploader({
   const selectDriveFile = (fileId: string) => {
     if (driveSelectionDisabled) return;
     const driveFile = files.find((item) => item.id === fileId) ?? null;
+    if (driveFile?.id !== selectedDriveFile?.id) resetGenerationProgress();
     setSelectedDriveFile(driveFile);
     setWorkflowUrl("");
     setWorkflowName("");
@@ -256,6 +356,7 @@ export default function VideoUploader({
 
   const selectFile = useCallback((candidate: File | undefined | null) => {
     if (!candidate || localSelectionDisabled) return;
+    if (file !== candidate || selectedDriveFile) resetGenerationProgress();
     setSelectedDriveFile(null);
     const error = validateFile(candidate);
     if (error) {
@@ -273,7 +374,7 @@ export default function VideoUploader({
     setStatus("idle");
     setProgress(0);
     setMessage(null);
-  }, [localSelectionDisabled]);
+  }, [file?.name, localSelectionDisabled, selectedDriveFile]);
 
   const onInputChange = (e: ChangeEvent<HTMLInputElement>) => {
     selectFile(e.target.files?.[0]);
@@ -327,6 +428,7 @@ export default function VideoUploader({
         return;
       }
 
+      resetGenerationProgress();
       setStatus("uploading");
       setProgress(0);
       setDriveMessage(null);
@@ -368,6 +470,15 @@ export default function VideoUploader({
           setProgress(100);
           setStatus("success");
           setDriveMessage(`Selected file sent: ${selectedDriveFile.name}`);
+          const executionId = extractExecutionId(data);
+          startGenerationProgress({
+            executionId,
+            driveFileId: executionId ? null : selectedDriveFile.id,
+            fileName: selectedDriveFile.name,
+            source: "Google Drive",
+            uploadedFile: null,
+            response: data,
+          });
           onActivity?.({
             category: "upload",
             status: "success",
@@ -400,6 +511,7 @@ export default function VideoUploader({
       return;
     }
 
+    resetGenerationProgress();
     const form = new FormData();
     form.append(FIELD_NAME, file, file.name);
     form.append("filename", file.name);
@@ -444,6 +556,16 @@ export default function VideoUploader({
           title: "Local video uploaded",
           message: file.name,
           metadata: { fileName: file.name, size: file.size, type: file.type || "application/octet-stream" },
+        });
+        const executionId = extractExecutionId(data);
+        const driveFileId = extractDriveFileId(data);
+        startGenerationProgress({
+          executionId,
+          driveFileId: executionId ? null : driveFileId,
+          fileName: file.name,
+          source: "Local",
+          uploadedFile: file,
+          response: data,
         });
         onUploaded?.(file, data);
       } else {
@@ -494,6 +616,7 @@ export default function VideoUploader({
 
   const cancel = () => xhrRef.current?.abort();
   const reset = () => {
+    resetGenerationProgress();
     setFile(null);
     setSelectedDriveFile(null);
     setWorkflowUrl("");
@@ -858,6 +981,20 @@ export default function VideoUploader({
               </button>
             )}
           </div>
+        )}
+        {generationTracking && (
+          <WorkflowProgressBar
+            progress={
+              generationTracking.executionId || generationTracking.driveFileId
+                ? generationProgress.progress
+                : UNTRACKED_GENERATION_PROGRESS
+            }
+            steps={GENERATION_STEPS}
+            title="Generating tests"
+            indeterminateWhileRunning={!generationTracking.executionId && !generationTracking.driveFileId}
+            timedOut={generationProgress.timedOut}
+            unavailable={generationProgress.unavailable}
+          />
         )}
       </div>
     </section>

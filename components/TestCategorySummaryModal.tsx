@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, getTestFile } from "@/lib/api";
 import { summarizeTestCategories, type TestCategorySummary } from "@/lib/generated-test-utils";
 import type { ActivityEvent, TestFileInfo } from "@/lib/types";
@@ -38,6 +38,9 @@ export default function TestCategorySummaryModal({
   const [resultPollPending, setResultPollPending] = useState(true);
   const [resultPollError, setResultPollError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const immediateResultFetchRef = useRef<(() => void) | null>(null);
+  const activeRunRef = useRef(false);
+  const runEpochRef = useRef(0);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -74,21 +77,36 @@ export default function TestCategorySummaryModal({
   useEffect(() => {
     let disposed = false;
     let polling = false;
+    let immediateRequested = false;
+    let immediatePollInFlight = false;
     let timer: number | null = null;
     let activeController: AbortController | null = null;
 
-    const pollForResult = async () => {
-      if (disposed || document.visibilityState !== "visible" || polling) return;
+    const pollForResult = async (immediate = false) => {
+      if (disposed) return;
+      if (document.visibilityState !== "visible") {
+        if (immediate) immediateRequested = true;
+        return;
+      }
+      if (polling) {
+        if (immediate) immediateRequested = true;
+        return;
+      }
       polling = true;
+      immediatePollInFlight = immediate;
       const controller = new AbortController();
       activeController = controller;
       setResultPollPending(true);
+      const requestRunEpoch = runEpochRef.current;
+      const requestedDuringRun = activeRunRef.current;
 
       try {
         const result = await getPlaywrightResultForFile(file.name, controller.signal);
         if (!disposed) {
           setResultPollError(null);
-          if (result) setExecutionResult(result);
+          if (result && !requestedDuringRun && !activeRunRef.current && requestRunEpoch === runEpochRef.current) {
+            setExecutionResult(result);
+          }
         }
       } catch (reason) {
         if (!disposed && !controller.signal.aborted) {
@@ -98,18 +116,38 @@ export default function TestCategorySummaryModal({
         }
       } finally {
         polling = false;
+        immediatePollInFlight = false;
         if (activeController === controller) activeController = null;
         if (!disposed) {
           setResultPollPending(false);
           if (document.visibilityState === "visible") {
-            timer = window.setTimeout(
-              () => void pollForResult(),
-              PLAYWRIGHT_RESULT_POLL_INTERVAL_MS,
-            );
+            if (immediateRequested) {
+              immediateRequested = false;
+              timer = window.setTimeout(() => void pollForResult(), 0);
+            } else {
+              timer = window.setTimeout(
+                () => void pollForResult(),
+                PLAYWRIGHT_RESULT_POLL_INTERVAL_MS,
+              );
+            }
           }
         }
       }
     };
+
+    const triggerImmediateFetch = () => {
+      if (disposed) return;
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+      immediateRequested = true;
+      if (!polling && document.visibilityState === "visible") {
+        immediateRequested = false;
+        void pollForResult(true);
+      }
+    };
+    immediateResultFetchRef.current = triggerImmediateFetch;
 
     const handleVisibilityChange = () => {
       if (timer !== null) {
@@ -117,9 +155,12 @@ export default function TestCategorySummaryModal({
         timer = null;
       }
       if (document.visibilityState === "hidden") {
+        if (immediatePollInFlight) immediateRequested = true;
         activeController?.abort();
       } else if (!polling) {
-        void pollForResult();
+        const immediate = immediateRequested;
+        immediateRequested = false;
+        void pollForResult(immediate);
       }
     };
 
@@ -128,11 +169,26 @@ export default function TestCategorySummaryModal({
 
     return () => {
       disposed = true;
+      if (immediateResultFetchRef.current === triggerImmediateFetch) {
+        immediateResultFetchRef.current = null;
+      }
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       if (timer !== null) window.clearTimeout(timer);
       activeController?.abort();
     };
   }, [file.name]);
+
+  const handleExecutionStarted = useCallback(() => {
+    runEpochRef.current += 1;
+    activeRunRef.current = true;
+    setExecutionResult(null);
+    setResultPollError(null);
+  }, []);
+
+  const handleProgressSuccess = useCallback(() => {
+    activeRunRef.current = false;
+    immediateResultFetchRef.current?.();
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -259,6 +315,9 @@ export default function TestCategorySummaryModal({
               <PlaywrightRunnerPanel
                 initialFileName={file.name}
                 initialCode={state.code}
+                onExecutionStarted={handleExecutionStarted}
+                onProgressSuccess={handleProgressSuccess}
+                hasExecutionResult={executionResult !== null}
                 onExecutionComplete={(result) => {
                   setExecutionResult(result);
                   onExecutionComplete(result);

@@ -1,3 +1,5 @@
+import { extractExecutionId } from "@/lib/workflow-progress";
+
 export const PLAYWRIGHT_WEBHOOK_URL = "https://ai-automation-stage.oomnieye.com/webhook/run-playwright";
 export const PLAYWRIGHT_RESULT_WEBHOOK_URL = "https://ai-automation-stage.oomnieye.com/webhook/Get_result_of_test";
 export const PLAYWRIGHT_RESULT_POLL_INTERVAL_MS = 10_000;
@@ -66,6 +68,15 @@ export interface PlaywrightRunResult {
   };
   resultsByCategory: PlaywrightCategoryResult[];
 }
+
+export interface PlaywrightRunStarted {
+  status: "started";
+  executionId: string;
+  fileName: string;
+  targetUrl: string;
+}
+
+export type PlaywrightRunResponse = PlaywrightRunResult | PlaywrightRunStarted;
 
 export class PlaywrightWebhookError extends Error {
   constructor(message: string, public readonly status?: number) {
@@ -318,7 +329,7 @@ async function responseError(response: Response, webhookName: string): Promise<s
 
 export async function runPlaywrightSpecViaWebhook(
   input: RunPlaywrightSpecInput,
-): Promise<PlaywrightRunResult> {
+): Promise<PlaywrightRunResponse> {
   if (!isAllowedPlaywrightTargetUrl(input.targetUrl)) {
     throw new PlaywrightWebhookError(
       `Target URL must use an authorized host (${getAllowedPlaywrightTargetHostnames().join(", ")}) over HTTP or HTTPS.`,
@@ -353,6 +364,25 @@ export async function runPlaywrightSpecViaWebhook(
     data = await response.json();
   } catch {
     throw new PlaywrightWebhookError("The run webhook returned a response that was not valid JSON.", response.status);
+  }
+
+  const resultData = Array.isArray(data) && data.length === 1 ? data[0] : data;
+  const completedResult = isRecord(resultData)
+    && (
+      ((resultData.status === "passed" || resultData.status === "failed") && isRecord(resultData.summary))
+      || (resultData.success === true && isRecord(resultData.summary))
+    );
+  const executionId = extractExecutionId(resultData);
+  if (executionId && !completedResult) {
+    if (!isRecord(resultData)) {
+      throw new PlaywrightWebhookError("The run webhook returned an invalid started response.");
+    }
+    return {
+      status: "started",
+      executionId,
+      fileName: requireString(resultData.fileName, "fileName"),
+      targetUrl: optionalString(resultData.targetUrl, "targetUrl") ?? input.targetUrl,
+    };
   }
   return parseRunResult(data, input.targetUrl);
 }

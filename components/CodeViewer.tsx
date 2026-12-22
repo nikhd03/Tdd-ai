@@ -14,7 +14,6 @@ interface CodeViewerProps {
   modal?: boolean;
   autoDownload?: boolean;
   onActivity?: (event: Omit<ActivityEvent, "id" | "timestamp">) => void;
-  onRunPlaywright?: (file: TestFileInfo) => void;
 }
 
 type LoadState =
@@ -51,7 +50,6 @@ export default function CodeViewer({
   modal = false,
   autoDownload = false,
   onActivity,
-  onRunPlaywright,
 }: CodeViewerProps) {
   const [state, setState] = useState<LoadState>({ kind: "empty" });
   const [copied, setCopied] = useState(false);
@@ -178,7 +176,6 @@ export default function CodeViewer({
   }, [name, state, onActivity]);
 
   const canPreviewFail = state.kind === "error" && (state.status === 413 || state.status === 415);
-  const canRunPlaywright = !!file && /\.spec\.tsx?$/i.test(file.name);
 
   const viewer = (
     <section className={`panel viewer-panel${modal ? " viewer-modal-panel" : ""}`}>
@@ -203,17 +200,6 @@ export default function CodeViewer({
         </div>
         <div className="viewer-actions">
           {name && <FileLinkOptions filename={name} onActivity={onActivity} />}
-          {canRunPlaywright && (
-            <button
-              type="button"
-              onClick={() => file && onRunPlaywright?.(file)}
-              disabled={!onRunPlaywright || state.kind !== "ready"}
-              className="button button-primary"
-              title="Open Playwright runner for this generated spec"
-            >
-              Run Playwright
-            </button>
-          )}
           <button
             type="button"
             onClick={handleCopy}

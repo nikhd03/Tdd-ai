@@ -1,6 +1,8 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import WorkflowProgressBar from "@/components/WorkflowProgressBar";
+import { useWorkflowProgress } from "@/hooks/useWorkflowProgress";
 import {
   getAllowedPlaywrightTargetHostnames,
   isAllowedPlaywrightTargetUrl,
@@ -8,11 +10,15 @@ import {
   runPlaywrightSpecViaWebhook,
   type PlaywrightRunResult,
 } from "@/lib/playwright-webhook";
+import { RUN_WORKFLOW_ID } from "@/lib/workflow-progress";
 
 interface PlaywrightRunnerPanelProps {
   initialFileName: string;
   initialCode: string;
   onExecutionComplete: (result: PlaywrightRunResult) => void;
+  onExecutionStarted?: () => void;
+  onProgressSuccess?: () => void;
+  hasExecutionResult?: boolean;
 }
 
 function validateTargetUrl(value: string): string | null {
@@ -27,6 +33,9 @@ export default function PlaywrightRunnerPanel({
   initialFileName,
   initialCode,
   onExecutionComplete,
+  onExecutionStarted,
+  onProgressSuccess,
+  hasExecutionResult = false,
 }: PlaywrightRunnerPanelProps) {
   const fileName = initialFileName;
   const [targetUrl, setTargetUrl] = useState("https://dt-app-v2-qa.oomnieye.com/#/login");
@@ -34,6 +43,41 @@ export default function PlaywrightRunnerPanel({
   const [runError, setRunError] = useState<string | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
+  const [executionId, setExecutionId] = useState<string | null>(null);
+  const handledSuccessExecutionId = useRef<string | null>(null);
+  const workflowProgress = useWorkflowProgress({
+    executionId,
+    workflowId: RUN_WORKFLOW_ID,
+    enabled: Boolean(executionId),
+    maxDurationMs: 15 * 60 * 1000,
+  });
+
+  useEffect(() => {
+    if (!executionId) return;
+
+    if (
+      workflowProgress.progress?.status === "success"
+      && handledSuccessExecutionId.current !== executionId
+    ) {
+      handledSuccessExecutionId.current = executionId;
+      onProgressSuccess?.();
+    }
+
+    if (
+      workflowProgress.progress?.status === "success"
+      || workflowProgress.progress?.status === "error"
+      || workflowProgress.timedOut
+      || workflowProgress.unavailable
+    ) {
+      setRunning(false);
+    }
+  }, [
+    executionId,
+    onProgressSuccess,
+    workflowProgress.progress?.status,
+    workflowProgress.timedOut,
+    workflowProgress.unavailable,
+  ]);
 
   const runTests = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -56,13 +100,23 @@ export default function PlaywrightRunnerPanel({
     }
 
     setRunning(true);
+    setExecutionId(null);
+    handledSuccessExecutionId.current = null;
+    workflowProgress.reset();
+    let waitingForProgress = false;
     try {
       const result = await runPlaywrightSpecViaWebhook({
         fileName: trimmedFileName,
         targetUrl: targetUrl.trim(),
         code,
       });
-      onExecutionComplete(result);
+      if (result.status === "started") {
+        waitingForProgress = true;
+        onExecutionStarted?.();
+        setExecutionId(result.executionId);
+      } else {
+        onExecutionComplete(result);
+      }
     } catch (reason) {
       setRunError(
         reason instanceof PlaywrightWebhookError || reason instanceof Error
@@ -70,7 +124,7 @@ export default function PlaywrightRunnerPanel({
           : "The Playwright run failed. Please try again.",
       );
     } finally {
-      setRunning(false);
+      if (!waitingForProgress) setRunning(false);
     }
   };
 
@@ -150,12 +204,16 @@ export default function PlaywrightRunnerPanel({
               </>
             ) : "Run Playwright tests"}
           </button>
-          {running && (
-            <span className="runner-helper" role="status">
-              Waiting for the Playwright webhook to return results. This can take around 10 minutes…
-            </span>
-          )}
         </div>
+        {executionId && !(workflowProgress.progress?.status === "success" && hasExecutionResult) && (
+          <WorkflowProgressBar
+            progress={workflowProgress.progress}
+            title="Running Playwright tests"
+            indeterminateWhileRunning
+            timedOut={workflowProgress.timedOut}
+            unavailable={workflowProgress.unavailable}
+          />
+        )}
       </form>
     </section>
   );

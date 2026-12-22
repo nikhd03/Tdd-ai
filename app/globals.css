@@ -1059,6 +1059,110 @@ pre {
   animation: upload-progress-indeterminate 1.4s ease-in-out infinite;
 }
 
+.workflow-progress {
+  margin-top: 16px;
+  padding: 12px;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md);
+  background: var(--bg-card);
+}
+
+.workflow-progress-title,
+.workflow-progress-status {
+  margin: 0;
+}
+
+.workflow-progress-title {
+  color: var(--text-main);
+  font-weight: 600;
+}
+
+.workflow-progress-status {
+  margin-top: 4px;
+  color: var(--text-secondary);
+  font-size: var(--font-size-caption);
+}
+
+.workflow-progress-track {
+  height: 8px;
+  margin-top: 10px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--nested-bg);
+}
+
+.workflow-progress-value {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--primary);
+  transition: width 250ms ease, background-color 150ms ease;
+}
+
+.workflow-progress-track.is-indeterminate .workflow-progress-value {
+  width: 34%;
+  animation: upload-progress-indeterminate 1.4s ease-in-out infinite;
+}
+
+.workflow-progress-track.is-success .workflow-progress-value {
+  background: var(--success);
+}
+
+.workflow-progress-track.is-error .workflow-progress-value {
+  background: var(--danger);
+}
+
+.workflow-progress-step.is-done {
+  color: var(--success);
+}
+
+.workflow-progress-step.is-current {
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.workflow-progress-steps {
+  margin: 12px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 6px 12px;
+  list-style: none;
+  color: var(--text-muted);
+  font-size: var(--font-size-caption);
+}
+
+.workflow-progress-step {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.workflow-progress-step-icon {
+  width: 14px;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.workflow-progress-spinner {
+  width: 12px;
+  height: 12px;
+  border: 2px solid color-mix(in srgb, var(--primary) 25%, transparent);
+  border-top-color: var(--primary);
+  border-radius: 50%;
+  animation: spin 900ms linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workflow-progress-track.is-indeterminate .workflow-progress-value,
+  .workflow-progress-spinner {
+    animation: none;
+  }
+}
+
 @keyframes upload-progress-indeterminate {
   from {
     transform: translateX(-110%);
