@@ -216,7 +216,7 @@ pre {
   margin-inline: auto;
   padding-block: 20px 24px;
   display: grid;
-  grid-template-columns: minmax(320px, 400px) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   align-items: start;
   gap: 20px;
 }
@@ -296,19 +296,16 @@ pre {
   font-size: var(--h5-size);
 }
 
-.left-column {
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-}
-
-.left-column > .panel {
-  flex: 0 0 auto;
-}
-
-.viewer-column {
+.dashboard-upload-row,
+.dashboard-content-grid {
   min-width: 0;
+}
+
+.dashboard-content-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 20px;
 }
 
 .runner-panel,
@@ -606,6 +603,21 @@ pre {
   padding: 20px;
 }
 
+@media (min-width: 760px) {
+  .upload-panel-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 40px minmax(0, 1fr);
+    column-gap: 16px;
+    row-gap: 0;
+    align-items: start;
+  }
+
+  .upload-actions-primary,
+  .upload-panel-body > .workflow-progress {
+    grid-column: 1 / -1;
+  }
+}
+
 .upload-source-section {
   min-width: 0;
 }
@@ -816,6 +828,20 @@ pre {
   border: 1px solid var(--border-light);
   border-radius: 999px;
   background: var(--bg-card);
+}
+
+@media (min-width: 760px) {
+  .upload-source-divider {
+    margin: 0;
+    flex-direction: column;
+  }
+
+  .upload-source-divider::before,
+  .upload-source-divider::after {
+    width: 1px;
+    height: auto;
+    min-height: 16px;
+  }
 }
 
 .local-upload-section .dropzone {
@@ -2018,13 +2044,6 @@ pre {
   height: 100%;
 }
 
-.viewer-column {
-  display: flex;
-  min-height: 0;
-  flex-direction: column;
-  gap: 20px;
-}
-
 .activity-panel {
   max-height: 360px;
   display: flex;
@@ -2197,12 +2216,11 @@ pre {
 
 @media (min-width: 1024px) {
   .dashboard-layout {
-    min-height: calc(100vh - 216px);
     padding-bottom: 20px;
   }
 
-  .viewer-column {
-    height: max(560px, calc(100vh - 228px));
+  .dashboard-content-grid {
+    grid-template-columns: minmax(0, 2fr) minmax(300px, 0.9fr);
   }
 
   .explorer-panel {
@@ -2213,15 +2231,24 @@ pre {
   }
 
   .explorer-panel-wrap {
-    min-height: 320px;
-    height: auto;
-    flex: 1;
+    min-height: 420px;
+    height: min(72vh, 760px);
   }
 
   .explorer-list {
     min-height: 0;
     flex: 1;
     overflow-y: auto;
+  }
+
+  .activity-panel {
+    height: min(72vh, 760px);
+    max-height: none;
+  }
+
+  .activity-list {
+    max-height: none;
+    flex: 1;
   }
 
   .viewer-panel {

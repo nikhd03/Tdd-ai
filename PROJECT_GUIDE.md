@@ -64,7 +64,7 @@ Google Drive folders page khulte hi external workflow se load hote hain. Isliye 
 - **View test:** selected folder ke video ke matching generated test ko review modal mein kholta hai.
 - **Send to workflow:** selected Drive video, file ID/name, site URL, name aur email ko external workflow ko bhejta hai. Button tabhi enabled hota hai jab URL, name aur email valid hon.
 
-Drive request chalne ke dauran indeterminate indicator dikhta hai. Request accept hone ke baad **Generating tests** progress bar workflow ke steps dikhata hai; Drive execution milne tak status queued reh sakta hai. UI mein Drive request ke liye **Cancel** button nahi hai; cancel control local upload ke liye hai. Workflow request successful hone ka matlab video trigger accept hua, generation complete hona nahi.
+Drive trigger shuru hone par indeterminate progress indicator dikhta hai. UI mein Drive request ke liye **Cancel** button nahi hai; cancel control local upload ke liye hai. Workflow request successful hone ka matlab video trigger accept hua; generated file baad mein VM list refresh se aayegi.
 
 ### Local video upload controls
 
@@ -78,8 +78,6 @@ Drive request chalne ke dauran indeterminate indicator dikhta hai. Request accep
 - **Cancel:** chal raha local browser upload abort karta hai. Workflow ne request receive kar li ho to yeh us workflow ko rollback/stop nahi karta.
 - **Upload another:** successful local upload ke baad selection/status reset karke naya upload start karta hai.
 - Upload ke dauran progress percentage dikh sakta hai. Transfer 99% par pahunchne ke baad server response ka intezar hota hai.
-- Upload accept hone ke baad transfer percentage alag rehta hai aur **Generating tests** workflow bar generation steps track karta hai. Agar response mein execution ID ya Drive file ID na mile to bar indeterminate “Processing in the workflow…” dikhata hai.
-- Generation status success par generated-file list refresh hoti hai; error, timeout, ya progress API unavailable ho to uska status bar mein dikhaya jata hai.
 
 Successful upload/Drive trigger par generated-file explorer ko refresh signal bheja jata hai aur auto-refresh on hota hai. Agar generated file turant na dikhe to explorer ka **Refresh** button use karein.
 
@@ -149,13 +147,13 @@ Category ke cards total cases aur percentage dikhate hain. Agar koi test declara
 - **Spec file name:** selected filename read-only hai.
 - **Target URL:** test kis site par chalega. Default URL QA login page hai; valid authorized HTTP(S) host use karna zaroori hai.
 - **Playwright spec code:** loaded code editable hai; run karne se pehle isse update kar sakte hain.
-- **Run Playwright tests:** filename `.spec.ts` ya `.spec.tsx` ho, target allowed ho, aur code non-empty ho to external runner webhook ko request bhejta hai. Response mein execution ID ho to indeterminate progress bar dikhta hai aur inputs/button queued/running ke dauran disabled rehte hain. Progress success, error, timeout, ya unavailable hone par form dobara enable hota hai. Legacy workflow ka completed result response ab bhi seedha accept hota hai.
+- **Run Playwright tests:** filename `.spec.ts` ya `.spec.tsx` ho, target allowed ho, aur code non-empty ho to external runner webhook ko request bhejta hai. Run ke dauran inputs/button disabled hote hain.
 
 Default allowed hosts `dt-app-v2-qa.oomnieye.com` aur `aiautomationpoc.vercel.app` hain. `NEXT_PUBLIC_PLAYWRIGHT_ALLOWED_TARGET_HOSTS` se aur hostnames add kiye ja sakte hain. URL mein credentials ya non-default port allowed nahi hai. Browser validation ko execution security na samjhein; external runner ko bhi target URL aur submitted code validate karna chahiye.
 
 ### Execution results
 
-- Modal khulte hi saved results webhook file ke liye check hota hai; visible rehne par har 10 seconds poll hota hai. Naye run ki progress success par isi polling flow se ek immediate result fetch bhi hota hai.
+- Modal khulte hi saved results webhook file ke liye check hota hai; visible rehne par har 10 seconds poll hota hai.
 - Tab hidden ho to active poll abort/pause hota hai; visible hone par polling resume hoti hai.
 - **Run passed / Run failed**, total/passed/failed/skipped counts, pass rate, target URL, duration, job ID aur category breakdown response mein available hone par dikhte hain.
 - Failed test ke liye reason aur expected/received values dikh sakti hain; technical details expandable hoti hain.
