@@ -669,6 +669,10 @@ pre {
   gap: 14px;
 }
 
+.drive-video-field {
+  grid-column: 1 / -1;
+}
+
 .field-block {
   min-width: 0;
 }
@@ -753,6 +757,83 @@ pre {
   border-radius: var(--radius-lg);
   background: color-mix(in srgb, var(--warning) 8%, var(--bg-card));
   color: var(--text-main);
+}
+
+.upload-panel.has-existing-tests-open {
+  position: relative;
+  z-index: 50;
+  overflow: visible;
+}
+
+.existing-tests-dropdown {
+  position: relative;
+  margin-bottom: 14px;
+}
+
+.existing-tests-dropdown[open] {
+  z-index: 60;
+}
+
+.existing-tests-trigger {
+  min-height: 48px;
+  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid color-mix(in srgb, var(--warning) 32%, var(--border-light));
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--warning) 8%, var(--bg-card));
+  color: var(--text-main);
+  cursor: pointer;
+  list-style: none;
+}
+
+.existing-tests-trigger::-webkit-details-marker {
+  display: none;
+}
+
+.existing-tests-trigger:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.existing-tests-trigger-title {
+  min-width: 0;
+  color: var(--warning);
+  font-size: var(--font-size-body-sm);
+  font-weight: 650;
+}
+
+.existing-tests-count {
+  flex: 0 0 auto;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--warning) 14%, var(--bg-card));
+  color: var(--text-secondary);
+  font-size: var(--font-size-caption);
+}
+
+.existing-tests-chevron {
+  margin-left: auto;
+  color: var(--text-secondary);
+  transition: transform 160ms ease;
+}
+
+.existing-tests-dropdown[open] .existing-tests-chevron {
+  transform: rotate(180deg);
+}
+
+.existing-tests-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  z-index: 70;
+  width: min(640px, calc(100vw - 48px));
+  max-height: min(65vh, 480px);
+  margin: 0;
+  overflow: auto;
+  padding: 14px;
+  box-shadow: var(--dialog-shadow);
 }
 
 .existing-test-notice p {
@@ -1241,6 +1322,242 @@ pre {
   min-width: 190px;
   margin-left: auto;
   box-shadow: 0 5px 14px color-mix(in srgb, var(--primary) 20%, transparent);
+}
+
+.drive-picker-toolbar {
+  min-height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--text-secondary);
+  font-size: var(--font-size-caption);
+}
+
+.drive-video-picker {
+  max-height: 280px;
+  overflow: auto;
+  padding: 5px;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md);
+  background: var(--bg-card);
+}
+
+.drive-video-option {
+  min-height: 44px;
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.drive-video-option:hover {
+  background: var(--nested-bg);
+}
+
+.drive-video-option:focus-within {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+
+.drive-video-option input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+
+.drive-video-option input:disabled {
+  cursor: not-allowed;
+}
+
+.drive-video-option-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-main);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drive-video-option-meta {
+  color: var(--text-muted);
+  font-size: var(--font-size-caption);
+  white-space: nowrap;
+}
+
+.drive-picker-empty {
+  margin: 0;
+  padding: 14px 10px;
+  color: var(--text-muted);
+  font-size: var(--font-size-body-sm);
+}
+
+.batch-selection-list,
+.batch-progress-list {
+  display: grid;
+  gap: 8px;
+}
+
+.batch-selection-list {
+  margin: 0 0 16px;
+}
+
+.drive-selected-list {
+  max-height: 180px;
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md);
+  background: var(--nested-bg);
+}
+
+.drive-selected-heading {
+  display: block;
+  padding: 2px 4px 4px;
+  color: var(--text-secondary);
+  font-size: var(--font-size-caption);
+}
+
+.batch-selection-item,
+.batch-progress-item {
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md);
+  background: var(--nested-bg);
+}
+
+.batch-selection-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.batch-selection-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-main);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.batch-selection-item .selection-meta {
+  flex: 0 0 auto;
+  margin: 0;
+}
+
+.batch-remove-button {
+  width: 30px;
+  height: 30px;
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.batch-remove-button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
+}
+
+.batch-remove-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.batch-selected-count {
+  align-self: center;
+  color: var(--text-secondary);
+  font-size: var(--font-size-body-sm);
+}
+
+.batch-progress-section {
+  margin-top: 20px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border-light);
+}
+
+.batch-progress-header,
+.batch-progress-item-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.batch-progress-header {
+  margin-bottom: 12px;
+}
+
+.batch-progress-header h3 {
+  margin: 0;
+  color: var(--text-main);
+  font-size: var(--font-size-body);
+}
+
+.batch-progress-header p {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--font-size-body-sm);
+}
+
+.batch-progress-item .workflow-progress {
+  margin-top: 12px;
+}
+
+.batch-progress-item .progress-track {
+  margin-top: 10px;
+}
+
+.batch-progress-item-heading {
+  min-height: 28px;
+}
+
+.batch-status {
+  flex: 0 0 auto;
+  font-size: var(--font-size-caption);
+  font-weight: 650;
+}
+
+.batch-status-queued,
+.batch-status-starting {
+  color: var(--text-muted);
+}
+
+.batch-status-running {
+  color: var(--info);
+}
+
+.batch-status-success {
+  color: var(--success);
+}
+
+.batch-status-error {
+  color: var(--danger);
+}
+
+.batch-upload-progress {
+  margin-top: 10px;
+  color: var(--text-secondary);
+  font-size: var(--font-size-caption);
+}
+
+.batch-error {
+  margin-top: 10px;
+}
+
+.batch-retry-button {
+  margin-top: 8px;
 }
 
 .config-chip,
@@ -2421,6 +2738,27 @@ pre {
   .upload-actions-primary .button-primary {
     width: 100%;
     min-width: 0;
+    margin-left: 0;
+  }
+
+  .batch-progress-header,
+  .batch-progress-item-heading {
+    align-items: flex-start;
+  }
+
+  .batch-progress-header {
+    flex-direction: column;
+  }
+
+  .batch-selection-item {
+    flex-wrap: wrap;
+  }
+
+  .batch-selection-name {
+    flex: 1 1 calc(100% - 40px);
+  }
+
+  .batch-selection-item .selection-meta {
     margin-left: 0;
   }
 

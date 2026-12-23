@@ -1,5 +1,5 @@
 export const PROGRESS_API_BASE = "https://manhood-urgency-seismic.ngrok-free.dev";
-export const GENERATION_WORKFLOW_ID = "IE1Vm01mhSoSyu5W";
+export const GENERATION_WORKFLOW_ID = "pFYnB2F8mtEfuyUp";
 export const RUN_WORKFLOW_ID = "pFYnB2F8mtEfuyUp";
 
 export const GENERATION_STEPS = [

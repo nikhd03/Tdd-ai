@@ -5,10 +5,11 @@ import { formatBytes } from "@/lib/format";
 import type { ActivityEvent, TestFileInfo, UploadStatus } from "@/lib/types";
 import { recordVideoTrigger, syncVideosTriggeredToday } from "@/lib/activity";
 import { findMatchingTestFile } from "@/lib/generated-test-utils";
-import { useWorkflowProgress } from "@/hooks/useWorkflowProgress";
 import WorkflowProgressBar from "@/components/WorkflowProgressBar";
 import {
   extractExecutionId,
+  fetchProgressByExecution,
+  fetchProgressByFile,
   GENERATION_STEPS,
   GENERATION_WORKFLOW_ID,
   type WorkflowProgress,
@@ -18,17 +19,18 @@ const UPLOAD_ENDPOINT = process.env.NEXT_PUBLIC_UPLOAD_ENDPOINT ?? "";
 const FIELD_NAME = process.env.NEXT_PUBLIC_UPLOAD_FIELD_NAME || "file";
 const MAX_UPLOAD_MB = Number(process.env.NEXT_PUBLIC_MAX_UPLOAD_MB || 500);
 const MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024;
-
 const ALLOWED_EXTENSIONS = [".mp4", ".mov", ".webm", ".mkv", ".avi", ".m4v", ".mpeg", ".mpg", ".ogv", ".3gp"];
 const ACCEPT = ["video/*", ...ALLOWED_EXTENSIONS].join(",");
 const FOLDER_WEBHOOK = "https://ai-automation-stage.oomnieye.com/webhook/get_folder_name";
 const FILES_WEBHOOK = "https://ai-automation-stage.oomnieye.com/webhook/Get_file";
 const FILE_FETCH_WEBHOOK = "https://ai-automation-stage.oomnieye.com/webhook/file_fetch";
+const MAX_ACTIVE_VIDEOS = 2;
+const PROGRESS_POLL_INTERVAL_MS = 3_000;
+const MAX_PROGRESS_FAILURES = 3;
+const MAX_PROGRESS_DURATION_MS = 15 * 60 * 1_000;
 
 interface VideoUploaderProps {
-  /** Called after the endpoint accepts the upload. */
   onUploaded?: (file: File | null, response: unknown) => void;
-  /** Emits structured pipeline activity for the dashboard feed. */
   onActivity?: (event: Omit<ActivityEvent, "id" | "timestamp">) => void;
   existingFiles: TestFileInfo[];
   onReviewGeneratedFile: (file: TestFileInfo) => void;
@@ -42,58 +44,77 @@ interface DriveItem {
   mimeType?: string;
 }
 
-interface GenerationTracking {
-  key: number;
-  executionId: string | null;
-  driveFileId: string | null;
+type BatchVideoStatus = "queued" | "starting" | "running" | "success" | "error";
+
+interface BatchVideo {
+  id: string;
   fileName: string;
   source: "Local" | "Google Drive";
-  uploadedFile: File | null;
-  response: unknown;
+  driveFile: DriveItem | null;
+  localFile: File | null;
+  progress: WorkflowProgress | null;
+  uploadPercent: number | null;
+  status: BatchVideoStatus;
+  error: string | null;
 }
 
-const UNTRACKED_GENERATION_PROGRESS: WorkflowProgress = {
-  executionId: null,
-  status: "running",
-  percent: 0,
-  lastDone: "",
-  current: "Processing in the workflow",
-  error: null,
-};
+interface ExistingTestMatch {
+  key: string;
+  videoName: string;
+  testFile: TestFileInfo;
+}
+
+interface ExistingTestsDropdownProps {
+  title: string;
+  description: string;
+  matches: ExistingTestMatch[];
+  onReviewGeneratedFile: (file: TestFileInfo) => void;
+  onOpenChange: (open: boolean) => void;
+}
+
+function ExistingTestsDropdown({
+  title,
+  description,
+  matches,
+  onReviewGeneratedFile,
+  onOpenChange,
+}: ExistingTestsDropdownProps) {
+  return (
+    <details className="existing-tests-dropdown" onToggle={(event) => onOpenChange(event.currentTarget.open)}>
+      <summary className="existing-tests-trigger">
+        <span className="existing-tests-trigger-title">{title}</span>
+        <span className="existing-tests-count">{matches.length} found</span>
+        <span className="existing-tests-chevron" aria-hidden="true">⌄</span>
+      </summary>
+      <div className="notice notice-warning existing-test-notice existing-tests-popover">
+        <p>{description}</p>
+        <ul className="existing-test-list">
+          {matches.map(({ key, videoName, testFile }) => (
+            <li key={key}>
+              <span><strong>{videoName}</strong> → {testFile.name}</span>
+              <button type="button" className="button button-secondary" onClick={() => onReviewGeneratedFile(testFile)}>
+                View test
+              </button>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </details>
+  );
+}
 
 function getExtension(name: string): string {
-  const i = name.lastIndexOf(".");
-  return i >= 0 ? name.slice(i).toLowerCase() : "";
-}
-
-function extractDriveFileId(response: unknown): string | null {
-  const record = (value: unknown): Record<string, unknown> | null => {
-    if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
-    return value as Record<string, unknown>;
-  };
-  const root = Array.isArray(response)
-    ? record(response.find((item) => record(item) !== null))
-    : record(response);
-  const data = record(root?.data);
-  for (const candidate of [root, data]) {
-    if (!candidate) continue;
-    for (const key of ["id", "fileId", "driveFileId"]) {
-      if (typeof candidate[key] === "string" && candidate[key].trim()) {
-        return candidate[key].trim();
-      }
-    }
-  }
-  return null;
+  const index = name.lastIndexOf(".");
+  return index >= 0 ? name.slice(index).toLowerCase() : "";
 }
 
 function validateFile(file: File): string | null {
-  const ext = getExtension(file.name);
-  const isVideo = file.type.startsWith("video/") || ALLOWED_EXTENSIONS.includes(ext);
-  if (!isVideo) return `"${file.name}" is not a supported video. Allowed: ${ALLOWED_EXTENSIONS.join(", ")}`;
-  if (file.size === 0) return `"${file.name}" is empty.`;
-  if (file.size > MAX_UPLOAD_BYTES) {
-    return `"${file.name}" is ${formatBytes(file.size)}; the limit is ${MAX_UPLOAD_MB} MB.`;
+  const extension = getExtension(file.name);
+  if (!file.type.startsWith("video/") && !ALLOWED_EXTENSIONS.includes(extension)) {
+    return `"${file.name}" is not a supported video. Allowed: ${ALLOWED_EXTENSIONS.join(", ")}`;
   }
+  if (file.size === 0) return `"${file.name}" is empty.`;
+  if (file.size > MAX_UPLOAD_BYTES) return `"${file.name}" is ${formatBytes(file.size)}; the limit is ${MAX_UPLOAD_MB} MB.`;
   return null;
 }
 
@@ -120,14 +141,50 @@ function messageFromResponse(xhr: XMLHttpRequest): { data: unknown; message: str
   try {
     const data: unknown = text ? JSON.parse(text) : null;
     if (data && typeof data === "object") {
-      const d = data as Record<string, unknown>;
-      const msg = d.message ?? d.error ?? d.status;
-      return { data, message: typeof msg === "string" ? msg : null };
+      const record = data as Record<string, unknown>;
+      const message = record.message ?? record.error ?? record.status;
+      return { data, message: typeof message === "string" ? message : null };
     }
     return { data, message: null };
   } catch {
     return { data: text, message: text && !text.trim().startsWith("<") ? text.slice(0, 200) : null };
   }
+}
+
+function extractDriveFileId(response: unknown): string | null {
+  const values = Array.isArray(response) ? response : [response];
+  for (const value of values) {
+    if (!value || typeof value !== "object") continue;
+    const record = value as Record<string, unknown>;
+    const nested = record.data && typeof record.data === "object"
+      ? record.data as Record<string, unknown>
+      : null;
+    for (const candidate of [record, nested]) {
+      if (!candidate) continue;
+      for (const key of ["id", "fileId", "driveFileId"]) {
+        if (typeof candidate[key] === "string" && candidate[key].trim()) return candidate[key].trim();
+      }
+    }
+  }
+  return null;
+}
+
+function waitFor(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new DOMException("Aborted", "AbortError"));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 export default function VideoUploader({
@@ -136,502 +193,481 @@ export default function VideoUploader({
   existingFiles,
   onReviewGeneratedFile,
 }: VideoUploaderProps) {
-  const [file, setFile] = useState<File | null>(null);
+  const [localFiles, setLocalFiles] = useState<File[]>([]);
   const [status, setStatus] = useState<UploadStatus>("idle");
-  const [progress, setProgress] = useState(0);
   const [message, setMessage] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [folders, setFolders] = useState<DriveItem[]>([]);
-  const [files, setFiles] = useState<DriveItem[]>([]);
+  const [driveFiles, setDriveFiles] = useState<DriveItem[]>([]);
   const [selectedFolder, setSelectedFolder] = useState<DriveItem | null>(null);
-  const [selectedDriveFile, setSelectedDriveFile] = useState<DriveItem | null>(null);
+  const [selectedDriveFiles, setSelectedDriveFiles] = useState<DriveItem[]>([]);
+  const [driveSearch, setDriveSearch] = useState("");
   const [workflowUrl, setWorkflowUrl] = useState("");
   const [workflowName, setWorkflowName] = useState("");
   const [workflowEmail, setWorkflowEmail] = useState("");
   const [folderLoading, setFolderLoading] = useState(true);
   const [fileLoading, setFileLoading] = useState(false);
   const [driveMessage, setDriveMessage] = useState<string | null>(null);
-  const [generationTracking, setGenerationTracking] = useState<GenerationTracking | null>(null);
+  const [batchVideos, setBatchVideos] = useState<BatchVideo[]>([]);
+  const [hasSubmittedBatch, setHasSubmittedBatch] = useState(false);
+  const [existingTestsOpen, setExistingTestsOpen] = useState(false);
 
   const inputRef = useRef<HTMLInputElement>(null);
-  const xhrRef = useRef<XMLHttpRequest | null>(null);
+  const xhrRefs = useRef<Map<string, XMLHttpRequest>>(new Map());
+  const requestControllers = useRef<Map<string, AbortController>>(new Map());
+  const activeVideos = useRef<Set<string>>(new Set());
+  const batchRef = useRef<BatchVideo[]>([]);
+  const nextVideoId = useRef(0);
+  const pumpQueueRef = useRef<() => void>(() => {});
   const dragDepth = useRef(0);
-  const generationKey = useRef(0);
-  const completedGenerationKey = useRef<number | null>(null);
-  const generationProgress = useWorkflowProgress({
-    executionId: generationTracking?.executionId,
-    driveFileId: generationTracking?.driveFileId,
-    workflowId: GENERATION_WORKFLOW_ID,
-    enabled: Boolean(generationTracking?.executionId || generationTracking?.driveFileId),
-    maxDurationMs: 30 * 60 * 1000,
+  const busy = batchVideos.some((video) => ["queued", "starting", "running"].includes(video.status));
+  const localExistingTests: ExistingTestMatch[] = localFiles.flatMap((file) => {
+    const testFile = findMatchingTestFile(file.name, existingFiles);
+    return testFile ? [{ key: `${file.name}-${testFile.name}`, videoName: file.name, testFile }] : [];
   });
-  const uploading = status === "uploading";
-  const localSelectionDisabled = uploading || Boolean(selectedDriveFile);
-  const driveSelectionDisabled = uploading || Boolean(file);
-  const localExistingTest = file ? findMatchingTestFile(file.name, existingFiles) : null;
-  const selectedDriveExistingTest = selectedDriveFile
-    ? findMatchingTestFile(selectedDriveFile.name, existingFiles)
-    : null;
-  const folderExistingTests = selectedFolder && !selectedDriveFile
-    ? (() => {
-        const seen = new Set<string>();
-        return files.flatMap((driveFile) => {
-          if (!isVideoDriveItem(driveFile)) return [];
-          const testFile = findMatchingTestFile(driveFile.name, existingFiles);
-          if (!testFile) return [];
-          const key = `${driveFile.name}\u0000${testFile.name}`;
-          if (seen.has(key)) return [];
-          seen.add(key);
-          return [{ key, videoName: driveFile.name, testFile }];
-        });
-      })()
+  const driveExistingTests: ExistingTestMatch[] = selectedDriveFiles.flatMap((file) => {
+    const testFile = findMatchingTestFile(file.name, existingFiles);
+    return testFile ? [{ key: `${file.id}-${testFile.name}`, videoName: file.name, testFile }] : [];
+  });
+  const folderExistingTests: ExistingTestMatch[] = selectedFolder && selectedDriveFiles.length === 0
+    ? driveFiles.flatMap((driveFile) => {
+        if (!isVideoDriveItem(driveFile)) return [];
+        const testFile = findMatchingTestFile(driveFile.name, existingFiles);
+        return testFile ? [{ key: `${driveFile.id}-${testFile.name}`, videoName: driveFile.name, testFile }] : [];
+      })
     : [];
-
-  useEffect(() => () => xhrRef.current?.abort(), []);
-
-  const resetGenerationProgress = () => {
-    generationProgress.reset();
-    setGenerationTracking(null);
-  };
-
-  const startGenerationProgress = (tracking: Omit<GenerationTracking, "key">) => {
-    generationProgress.reset();
-    completedGenerationKey.current = null;
-    generationKey.current += 1;
-    setGenerationTracking({ ...tracking, key: generationKey.current });
-  };
-
-  useEffect(() => {
-    if (!generationTracking || !generationProgress.progress) return;
-    const { status, error } = generationProgress.progress;
-    if (status !== "success" && status !== "error") return;
-    if (completedGenerationKey.current === generationTracking.key) return;
-
-    completedGenerationKey.current = generationTracking.key;
-    if (status === "success") {
-      onUploaded?.(generationTracking.uploadedFile, generationTracking.response);
-      onActivity?.({
-        category: "generated",
-        status: "success",
-        source: generationTracking.source,
-        title: "Test generation completed",
-        message: generationTracking.fileName,
-        metadata: { fileName: generationTracking.fileName },
-      });
-    } else {
-      onActivity?.({
-        category: "error",
-        status: "error",
-        source: generationTracking.source,
-        title: "Test generation failed",
-        message: error || `Generation failed for ${generationTracking.fileName}.`,
-        metadata: { fileName: generationTracking.fileName },
-      });
-    }
-  }, [generationProgress.progress, generationTracking, onActivity, onUploaded]);
+  const visibleDriveFiles = driveFiles
+    .filter(isVideoDriveItem)
+    .filter((file) => file.name.toLowerCase().includes(driveSearch.trim().toLowerCase()));
+  const selectedDriveFileIds = new Set(selectedDriveFiles.map((file) => file.id));
+  const allVisibleDriveFilesSelected = visibleDriveFiles.length > 0
+    && visibleDriveFiles.every((file) => selectedDriveFileIds.has(file.id));
+  const terminalCount = batchVideos.filter((video) => video.status === "success" || video.status === "error").length;
+  const failedCount = batchVideos.filter((video) => video.status === "error").length;
 
   useEffect(() => {
     const controller = new AbortController();
-
     const loadFolders = async () => {
       setFolderLoading(true);
-      setDriveMessage(null);
       try {
         const response = await fetch(FOLDER_WEBHOOK, {
           method: "POST",
           cache: "no-store",
           signal: controller.signal,
-          headers: {
-            Accept: "application/json",
-            "Content-Type": "application/json",
-          },
+          headers: { Accept: "application/json", "Content-Type": "application/json" },
           body: JSON.stringify({}),
         });
         if (!response.ok) throw new Error(`Folders webhook returned HTTP ${response.status}`);
         const data: unknown = await response.json();
         if (!Array.isArray(data)) throw new Error("Folders webhook did not return a list.");
-        setFolders(
-          data.filter(
-            (item): item is DriveItem =>
-              typeof item === "object" &&
-              item !== null &&
-              typeof (item as Record<string, unknown>).id === "string" &&
-              typeof (item as Record<string, unknown>).name === "string",
-          ),
-        );
-        onActivity?.({
-          category: "folder",
-          status: "success",
-          source: "Google Drive",
-          title: "Google Drive folders loaded",
-          message: `${data.length} folder${data.length === 1 ? "" : "s"} available`,
-        });
+        setFolders(data.flatMap((item): DriveItem[] => {
+          if (!item || typeof item !== "object") return [];
+          const record = item as Record<string, unknown>;
+          return typeof record.id === "string" && typeof record.name === "string"
+            ? [{ id: record.id, name: record.name }]
+            : [];
+        }));
       } catch (error) {
         if (error instanceof DOMException && error.name === "AbortError") return;
-        setFolders([]);
         setDriveMessage(error instanceof Error ? error.message : "Could not load Google Drive folders.");
-        onActivity?.({
-          category: "error",
-          status: "error",
-          source: "Google Drive",
-          title: "Could not load Google Drive folders",
-          message: error instanceof Error ? error.message : undefined,
-        });
       } finally {
         if (!controller.signal.aborted) setFolderLoading(false);
       }
     };
-
     void loadFolders();
     return () => controller.abort();
   }, []);
 
+  useEffect(() => () => {
+    xhrRefs.current.forEach((xhr) => xhr.abort());
+    requestControllers.current.forEach((controller) => controller.abort());
+  }, []);
+
+  const updateBatchVideo = useCallback((id: string, patch: Partial<BatchVideo>) => {
+    const next = batchRef.current.map((video) => video.id === id ? { ...video, ...patch } : video);
+    batchRef.current = next;
+    setBatchVideos(next);
+  }, []);
+
+  const processBatchVideo = useCallback(async (video: BatchVideo) => {
+    const controller = new AbortController();
+    requestControllers.current.set(video.id, controller);
+    let responseData: unknown = null;
+    try {
+      recordVideoTrigger();
+      void syncVideosTriggeredToday();
+      onActivity?.({
+        category: "upload",
+        status: "started",
+        source: video.source,
+        title: video.source === "Google Drive" ? "Drive video triggered" : "Local video upload started",
+        message: video.fileName,
+        metadata: { fileName: video.fileName, ...(video.driveFile ? { fileId: video.driveFile.id } : {}) },
+      });
+
+      if (video.driveFile) {
+        const response = await fetch(FILE_FETCH_WEBHOOK, {
+          method: "POST",
+          cache: "no-store",
+          signal: controller.signal,
+          headers: { Accept: "application/json", "Content-Type": "application/json" },
+          body: JSON.stringify({
+            id: video.driveFile.id,
+            name: video.driveFile.name,
+            url: workflowUrl.trim(),
+            userName: workflowName.trim(),
+            email: workflowEmail.trim(),
+          }),
+        });
+        const text = await response.text();
+        try {
+          responseData = text ? JSON.parse(text) as unknown : null;
+        } catch {
+          responseData = text;
+        }
+        if (!response.ok) {
+          const record = responseData && typeof responseData === "object"
+            ? responseData as Record<string, unknown>
+            : null;
+          const errorMessage = record?.message ?? record?.error;
+          throw new Error(typeof errorMessage === "string" ? errorMessage : `file_fetch returned HTTP ${response.status}.`);
+        }
+      } else if (video.localFile) {
+        if (!UPLOAD_ENDPOINT) throw new Error("NEXT_PUBLIC_UPLOAD_ENDPOINT is not set. Add it to .env.local and restart the dev server.");
+        updateBatchVideo(video.id, { uploadPercent: 0 });
+        const form = new FormData();
+        form.append(FIELD_NAME, video.localFile, video.localFile.name);
+        form.append("filename", video.localFile.name);
+        form.append("mimeType", video.localFile.type || "application/octet-stream");
+        form.append("size", String(video.localFile.size));
+        form.append("uploadedAt", new Date().toISOString());
+        responseData = await new Promise<unknown>((resolve, reject) => {
+          const xhr = new XMLHttpRequest();
+          xhrRefs.current.set(video.id, xhr);
+          xhr.open("POST", UPLOAD_ENDPOINT, true);
+          xhr.timeout = 0;
+          if (UPLOAD_ENDPOINT.includes("ngrok")) xhr.setRequestHeader("ngrok-skip-browser-warning", "true");
+          xhr.upload.onprogress = (event) => {
+            if (event.lengthComputable) {
+              updateBatchVideo(video.id, { uploadPercent: Math.min(99, Math.round((event.loaded / event.total) * 100)) });
+            }
+          };
+          xhr.onload = () => {
+            const parsed = messageFromResponse(xhr);
+            if (xhr.status >= 200 && xhr.status < 300) {
+              resolve(parsed.data);
+              return;
+            }
+            const hint = xhr.status === 413 ? " The file may exceed the endpoint's size limit." : "";
+            reject(new Error(`${parsed.message ?? `Upload failed with HTTP ${xhr.status}.`}${hint}`));
+          };
+          xhr.onerror = () => reject(new Error("Network error during upload. Check the endpoint and its CORS settings."));
+          xhr.onabort = () => reject(new DOMException("Upload cancelled.", "AbortError"));
+          xhr.send(form);
+        });
+      } else {
+        throw new Error("This queued item no longer has a video to submit.");
+      }
+
+      const executionId = extractExecutionId(responseData);
+      const progressFileId = executionId ? null : video.driveFile?.id ?? extractDriveFileId(responseData);
+      if (!executionId && !progressFileId) {
+        throw new Error("The workflow response did not include an execution ID for progress tracking.");
+      }
+      updateBatchVideo(video.id, {
+        status: "running",
+        uploadPercent: 100,
+        progress: {
+          executionId,
+          status: "queued",
+          percent: 0,
+          lastDone: "",
+          current: null,
+          error: null,
+        },
+      });
+
+      const startedAt = Date.now();
+      let consecutiveFailures = 0;
+      while (Date.now() - startedAt < MAX_PROGRESS_DURATION_MS) {
+        let progress: WorkflowProgress;
+        try {
+          progress = executionId
+            ? await fetchProgressByExecution(executionId, controller.signal)
+            : await fetchProgressByFile(progressFileId as string, GENERATION_WORKFLOW_ID, controller.signal);
+          consecutiveFailures = 0;
+        } catch (error) {
+          if (controller.signal.aborted) throw error;
+          consecutiveFailures += 1;
+          if (consecutiveFailures >= MAX_PROGRESS_FAILURES) {
+            throw error instanceof Error ? error : new Error("Could not load workflow progress.");
+          }
+          await waitFor(PROGRESS_POLL_INTERVAL_MS, controller.signal);
+          continue;
+        }
+
+        updateBatchVideo(video.id, { status: "running", progress });
+        if (progress.status === "success") {
+          updateBatchVideo(video.id, { status: "success", progress, error: null });
+          onActivity?.({
+            category: "generated",
+            status: "success",
+            source: video.source,
+            title: "Test generation completed",
+            message: video.fileName,
+            metadata: { fileName: video.fileName },
+          });
+          onUploaded?.(video.localFile, responseData);
+          return;
+        }
+        if (progress.status === "error") throw new Error(progress.error || `Generation failed for ${video.fileName}.`);
+        await waitFor(PROGRESS_POLL_INTERVAL_MS, controller.signal);
+      }
+      throw new Error("Progress tracking timed out after 15 minutes.");
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      const errorMessage = error instanceof Error ? error.message : `Could not process ${video.fileName}.`;
+      updateBatchVideo(video.id, { status: "error", error: errorMessage });
+      onActivity?.({
+        category: "error",
+        status: "error",
+        source: video.source,
+        title: "Test generation failed",
+        message: `${video.fileName}: ${errorMessage}`,
+        metadata: { fileName: video.fileName },
+      });
+      onUploaded?.(video.localFile, responseData);
+    } finally {
+      requestControllers.current.delete(video.id);
+      xhrRefs.current.delete(video.id);
+    }
+  }, [onActivity, onUploaded, updateBatchVideo, workflowEmail, workflowName, workflowUrl]);
+
+  const pumpQueue = useCallback(() => {
+    while (activeVideos.current.size < MAX_ACTIVE_VIDEOS) {
+      const queuedVideo = batchRef.current.find(
+        (video) => video.status === "queued" && !activeVideos.current.has(video.id),
+      );
+      if (!queuedVideo) break;
+      activeVideos.current.add(queuedVideo.id);
+      updateBatchVideo(queuedVideo.id, { status: "starting", error: null });
+      void processBatchVideo(queuedVideo).finally(() => {
+        activeVideos.current.delete(queuedVideo.id);
+        const hasQueued = batchRef.current.some((video) => video.status === "queued");
+        if (!hasQueued && activeVideos.current.size === 0) {
+          setStatus(batchRef.current.some((item) => item.status === "error") ? "error" : "success");
+        }
+        pumpQueueRef.current();
+      });
+    }
+  }, [processBatchVideo, updateBatchVideo]);
+  pumpQueueRef.current = pumpQueue;
+
+  const submitBatch = (videos: BatchVideo[]) => {
+    if (!videos.length) return;
+    batchRef.current = videos;
+    setBatchVideos(videos);
+    setHasSubmittedBatch(true);
+    setStatus("uploading");
+    setMessage(null);
+    pumpQueueRef.current();
+  };
+
+  const retryBatchVideo = (id: string) => {
+    const video = batchRef.current.find((item) => item.id === id);
+    if (!video || video.status !== "error") return;
+    updateBatchVideo(id, { status: "queued", progress: null, uploadPercent: null, error: null });
+    setStatus("uploading");
+    pumpQueueRef.current();
+  };
+
   const selectFolder = async (folderId: string) => {
-    if (driveSelectionDisabled) return;
+    setExistingTestsOpen(false);
     const folder = folders.find((item) => item.id === folderId) ?? null;
-    if (selectedDriveFile) resetGenerationProgress();
     setSelectedFolder(folder);
-    setSelectedDriveFile(null);
-    setFiles([]);
+    setSelectedDriveFiles([]);
+    setDriveFiles([]);
+    setDriveSearch("");
     setDriveMessage(null);
     if (!folder) return;
-    onActivity?.({
-      category: "folder",
-      status: "success",
-      source: "Google Drive",
-      title: `Folder selected: ${folder.name}`,
-      message: folder.id,
-      metadata: { folderId: folder.id, folderName: folder.name },
-    });
-
     setFileLoading(true);
     try {
       const response = await fetch(FILES_WEBHOOK, {
         method: "POST",
         cache: "no-store",
-        headers: {
-          Accept: "application/json",
-          "Content-Type": "application/json",
-        },
+        headers: { Accept: "application/json", "Content-Type": "application/json" },
         body: JSON.stringify({ id: folder.id, name: folder.name }),
       });
       if (!response.ok) throw new Error(`Files webhook returned HTTP ${response.status}`);
       const data: unknown = await response.json();
       if (!Array.isArray(data)) throw new Error("Files webhook did not return a list.");
-      setFiles(
-        data.flatMap((item): DriveItem[] => {
-          if (!item || typeof item !== "object") return [];
-          const record = item as Record<string, unknown>;
-          if (typeof record.id !== "string" || typeof record.name !== "string") return [];
-          return [{
-            id: record.id,
-            name: record.name,
-            size: typeof record.size === "number" || typeof record.size === "string" ? record.size : undefined,
-            type: typeof record.type === "string" ? record.type : undefined,
-            mimeType:
-              typeof record.mimeType === "string"
-                ? record.mimeType
-                : typeof record.mime_type === "string"
-                  ? record.mime_type
-                  : undefined,
-          }];
-        }),
-      );
+      setDriveFiles(data.flatMap((item): DriveItem[] => {
+        if (!item || typeof item !== "object") return [];
+        const record = item as Record<string, unknown>;
+        if (typeof record.id !== "string" || typeof record.name !== "string") return [];
+        return [{
+          id: record.id,
+          name: record.name,
+          size: typeof record.size === "number" || typeof record.size === "string" ? record.size : undefined,
+          type: typeof record.type === "string" ? record.type : undefined,
+          mimeType: typeof record.mimeType === "string"
+            ? record.mimeType
+            : typeof record.mime_type === "string"
+              ? record.mime_type
+              : undefined,
+        }];
+      }));
     } catch (error) {
-      setFiles([]);
+      setDriveFiles([]);
       setDriveMessage(error instanceof Error ? error.message : "Could not load files from this folder.");
     } finally {
       setFileLoading(false);
     }
   };
 
-  const selectDriveFile = (fileId: string) => {
-    if (driveSelectionDisabled) return;
-    const driveFile = files.find((item) => item.id === fileId) ?? null;
-    if (driveFile?.id !== selectedDriveFile?.id) resetGenerationProgress();
-    setSelectedDriveFile(driveFile);
-    setWorkflowUrl("");
-    setWorkflowName("");
-    setWorkflowEmail("");
+  const toggleDriveFile = (file: DriveItem) => {
+    setExistingTestsOpen(false);
+    setSelectedDriveFiles((current) => current.some((selected) => selected.id === file.id)
+      ? current.filter((selected) => selected.id !== file.id)
+      : [...current, file]);
+    setLocalFiles([]);
     setDriveMessage(null);
-    if (driveFile) setFile(null);
   };
 
-  const selectFile = useCallback((candidate: File | undefined | null) => {
-    if (!candidate || localSelectionDisabled) return;
-    if (file !== candidate || selectedDriveFile) resetGenerationProgress();
-    setSelectedDriveFile(null);
-    const error = validateFile(candidate);
-    if (error) {
-      setFile(null);
+  const toggleVisibleDriveFiles = () => {
+    const visibleIds = new Set(visibleDriveFiles.map((file) => file.id));
+    setSelectedDriveFiles((current) => allVisibleDriveFilesSelected
+      ? current.filter((file) => !visibleIds.has(file.id))
+      : [
+          ...current,
+          ...visibleDriveFiles.filter((file) => !current.some((selected) => selected.id === file.id)),
+        ]);
+  };
+
+  const addLocalFiles = (selected: FileList | File[]) => {
+    if (busy || selectedDriveFiles.length > 0) return;
+    setExistingTestsOpen(false);
+    const incoming = Array.from(selected);
+    const invalid = incoming.map(validateFile).find(Boolean);
+    if (invalid) {
       setStatus("error");
-      setMessage(error);
+      setMessage(invalid);
       return;
     }
-    setFile(candidate);
-    setWorkflowUrl("");
-    setWorkflowName("");
-    setWorkflowEmail("");
+    setLocalFiles((current) => {
+      const seen = new Set(current.map((file) => `${file.name}:${file.size}:${file.lastModified}`));
+      const additions = incoming.filter((file) => {
+        const key = `${file.name}:${file.size}:${file.lastModified}`;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+      return [...current, ...additions];
+    });
+    setSelectedDriveFiles([]);
     setSelectedFolder(null);
-    setFiles([]);
+    setDriveFiles([]);
     setStatus("idle");
-    setProgress(0);
     setMessage(null);
-  }, [file?.name, localSelectionDisabled, selectedDriveFile]);
-
-  const onInputChange = (e: ChangeEvent<HTMLInputElement>) => {
-    selectFile(e.target.files?.[0]);
-    e.target.value = ""; // allow re-selecting the same file
   };
 
-  const onDragEnter = (e: DragEvent) => {
-    e.preventDefault();
-    if (localSelectionDisabled) return;
+  const removeLocalFile = (fileToRemove: File) => {
+    setExistingTestsOpen(false);
+    setLocalFiles((current) => current.filter((file) => file !== fileToRemove));
+  };
+
+  const removeDriveFile = (fileId: string) => {
+    setExistingTestsOpen(false);
+    setSelectedDriveFiles((current) => current.filter((file) => file.id !== fileId));
+  };
+
+  const onInputChange = (event: ChangeEvent<HTMLInputElement>) => {
+    if (event.target.files) addLocalFiles(event.target.files);
+    event.target.value = "";
+  };
+
+  const onDragEnter = (event: DragEvent) => {
+    event.preventDefault();
     dragDepth.current += 1;
     setIsDragging(true);
   };
-  const onDragLeave = (e: DragEvent) => {
-    e.preventDefault();
-    if (localSelectionDisabled) return;
+  const onDragLeave = (event: DragEvent) => {
+    event.preventDefault();
     dragDepth.current = Math.max(0, dragDepth.current - 1);
     if (dragDepth.current === 0) setIsDragging(false);
   };
-  const onDragOver = (e: DragEvent) => {
-    e.preventDefault();
-    e.dataTransfer.dropEffect = localSelectionDisabled ? "none" : "copy";
+  const onDragOver = (event: DragEvent) => {
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
   };
-  const onDrop = (e: DragEvent) => {
-    e.preventDefault();
+  const onDrop = (event: DragEvent) => {
+    event.preventDefault();
     dragDepth.current = 0;
     setIsDragging(false);
-    if (localSelectionDisabled) return;
-    const files = e.dataTransfer.files;
-    if (files.length > 1) {
-      setStatus("error");
-      setMessage("Please drop one video at a time.");
-      return;
-    }
-    selectFile(files[0]);
+    if (busy || selectedDriveFiles.length > 0) return;
+    addLocalFiles(event.dataTransfer.files);
   };
 
   const openPicker = () => {
-    if (!localSelectionDisabled) inputRef.current?.click();
+    if (!busy && selectedDriveFiles.length === 0) inputRef.current?.click();
   };
-  const onZoneKey = (e: KeyboardEvent) => {
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
+  const onZoneKey = (event: KeyboardEvent) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
       openPicker();
     }
   };
 
+  const removeAllSelections = () => {
+    setExistingTestsOpen(false);
+    setLocalFiles([]);
+    setSelectedDriveFiles([]);
+    setStatus("idle");
+    setMessage(null);
+    setDriveMessage(null);
+  };
+
   const upload = () => {
-    if (selectedDriveFile) {
+    if (selectedDriveFiles.length) {
       if (!isValidWorkflowUrl(workflowUrl) || !workflowName.trim() || !workflowEmail.trim()) {
         setDriveMessage("Enter a valid website URL, your name, and an email address.");
         return;
       }
-
-      resetGenerationProgress();
-      setStatus("uploading");
-      setProgress(0);
-      setDriveMessage(null);
-      recordVideoTrigger();
-      void syncVideosTriggeredToday();
-      onActivity?.({
-        category: "upload",
-        status: "started",
+      submitBatch(selectedDriveFiles.map((driveFile) => ({
+        id: `video-${++nextVideoId.current}`,
+        fileName: driveFile.name,
         source: "Google Drive",
-        title: "Drive video triggered",
-        message: selectedDriveFile.name,
-        metadata: { fileId: selectedDriveFile.id, fileName: selectedDriveFile.name },
-      });
-
-      void fetch(FILE_FETCH_WEBHOOK, {
-        method: "POST",
-        cache: "no-store",
-        headers: {
-          Accept: "application/json",
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          id: selectedDriveFile.id,
-          name: selectedDriveFile.name,
-          url: workflowUrl.trim(),
-          userName: workflowName.trim(),
-          email: workflowEmail.trim(),
-        }),
-      })
-        .then(async (response) => {
-          const text = await response.text();
-          let data: unknown = text;
-          try {
-            data = text ? JSON.parse(text) : null;
-          } catch {
-            data = text;
-          }
-          if (!response.ok) throw new Error(`File fetch webhook returned HTTP ${response.status}`);
-          setProgress(100);
-          setStatus("success");
-          setDriveMessage(`Selected file sent: ${selectedDriveFile.name}`);
-          const executionId = extractExecutionId(data);
-          startGenerationProgress({
-            executionId,
-            driveFileId: executionId ? null : selectedDriveFile.id,
-            fileName: selectedDriveFile.name,
-            source: "Google Drive",
-            uploadedFile: null,
-            response: data,
-          });
-          onActivity?.({
-            category: "upload",
-            status: "success",
-            source: "Google Drive",
-            title: "Drive video processed",
-            message: selectedDriveFile.name,
-            metadata: { fileId: selectedDriveFile.id, fileName: selectedDriveFile.name },
-          });
-          onUploaded?.(null, data);
-        })
-        .catch((error: unknown) => {
-          setStatus("error");
-          setDriveMessage(error instanceof Error ? error.message : "Could not send the selected file.");
-          onActivity?.({
-            category: "error",
-            status: "error",
-            source: "Google Drive",
-            title: "Drive video trigger failed",
-            message: error instanceof Error ? error.message : undefined,
-            metadata: { fileId: selectedDriveFile.id, fileName: selectedDriveFile.name },
-          });
-        });
+        driveFile,
+        localFile: null,
+        progress: null,
+        uploadPercent: null,
+        status: "queued",
+        error: null,
+      })));
       return;
     }
-
-    if (!file) return;
-    if (!UPLOAD_ENDPOINT) {
-      setStatus("error");
-      setMessage("NEXT_PUBLIC_UPLOAD_ENDPOINT is not set. Add it to .env.local and restart the dev server.");
-      return;
-    }
-
-    resetGenerationProgress();
-    const form = new FormData();
-    form.append(FIELD_NAME, file, file.name);
-    form.append("filename", file.name);
-    form.append("mimeType", file.type || "application/octet-stream");
-    form.append("size", String(file.size));
-    form.append("uploadedAt", new Date().toISOString());
-    recordVideoTrigger();
-    void syncVideosTriggeredToday();
-    onActivity?.({
-      category: "upload",
-      status: "started",
-      source: "Local",
-      title: "Local video upload started",
-      message: file.name,
-      metadata: { fileName: file.name, size: file.size, type: file.type || "application/octet-stream" },
-    });
-
-    const xhr = new XMLHttpRequest();
-    xhrRef.current = xhr;
-    xhr.open("POST", UPLOAD_ENDPOINT, true);
-    xhr.timeout = 0; // large videos can take a while
-    if (UPLOAD_ENDPOINT.includes("ngrok")) xhr.setRequestHeader("ngrok-skip-browser-warning", "true");
-
-    xhr.upload.onprogress = (e) => {
-      if (e.lengthComputable) setProgress(Math.min(99, Math.round((e.loaded / e.total) * 100)));
-    };
-    xhr.onload = () => {
-      xhrRef.current = null;
-      const { data, message: serverMsg } = messageFromResponse(xhr);
-      if (xhr.status >= 200 && xhr.status < 300) {
-        setProgress(100);
-        setStatus("success");
-        setMessage(
-          serverMsg && serverMsg !== "success"
-            ? serverMsg
-            : `"${file.name}" uploaded. The n8n workflow will generate tests; they will appear in the file list.`,
-        );
-        onActivity?.({
-          category: "upload",
-          status: "success",
-          source: "Local",
-          title: "Local video uploaded",
-          message: file.name,
-          metadata: { fileName: file.name, size: file.size, type: file.type || "application/octet-stream" },
-        });
-        const executionId = extractExecutionId(data);
-        const driveFileId = extractDriveFileId(data);
-        startGenerationProgress({
-          executionId,
-          driveFileId: executionId ? null : driveFileId,
-          fileName: file.name,
-          source: "Local",
-          uploadedFile: file,
-          response: data,
-        });
-        onUploaded?.(file, data);
-      } else {
-        setStatus("error");
-        const hint =
-          xhr.status === 404
-            ? " (Is the n8n workflow active? Test webhook URLs only work while 'Listen for test event' is running.)"
-            : xhr.status === 413
-              ? " (File is larger than the endpoint allows.)"
-              : "";
-        setMessage(`Upload failed: ${serverMsg ?? `HTTP ${xhr.status}`}${hint}`);
-        onActivity?.({
-          category: "error",
-          status: "error",
-          source: "Local",
-          title: "Local video upload failed",
-          message: serverMsg ?? `HTTP ${xhr.status}`,
-          metadata: { fileName: file.name, httpStatus: xhr.status },
-        });
-      }
-    };
-    xhr.onerror = () => {
-      xhrRef.current = null;
-      setStatus("error");
-      setMessage(
-        "Network error during upload. Check the endpoint URL and that it allows CORS from this site (n8n Webhook → Options → Allowed Origins).",
-      );
-      onActivity?.({
-        category: "error",
-        status: "error",
+    if (localFiles.length) {
+      submitBatch(localFiles.map((localFile) => ({
+        id: `video-${++nextVideoId.current}`,
+        fileName: localFile.name,
         source: "Local",
-        title: "Local upload network error",
-        message: file.name,
-      });
-    };
-    xhr.onabort = () => {
-      xhrRef.current = null;
-      setStatus("idle");
-      setProgress(0);
-      setMessage("Upload cancelled.");
-    };
-
-    setStatus("uploading");
-    setProgress(0);
-    setMessage(null);
-    xhr.send(form);
+        driveFile: null,
+        localFile,
+        progress: null,
+        uploadPercent: null,
+        status: "queued",
+        error: null,
+      })));
+    }
   };
 
-  const cancel = () => xhrRef.current?.abort();
-  const reset = () => {
-    resetGenerationProgress();
-    setFile(null);
-    setSelectedDriveFile(null);
-    setWorkflowUrl("");
-    setWorkflowName("");
-    setWorkflowEmail("");
-    setStatus("idle");
-    setProgress(0);
-    setMessage(null);
-  };
+  const selectedVideosCount = selectedDriveFiles.length || localFiles.length;
+  const canSubmit = selectedDriveFiles.length
+    ? isValidWorkflowUrl(workflowUrl) && Boolean(workflowName.trim()) && Boolean(workflowEmail.trim())
+    : localFiles.length > 0;
 
   return (
-    <section className="panel upload-panel">
+    <section className={`panel upload-panel${existingTestsOpen ? " has-existing-tests-open" : ""}`}>
       <header className="panel-header upload-panel-header">
         <div className="upload-header-icon" aria-hidden="true">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
@@ -640,12 +676,10 @@ export default function VideoUploader({
           </svg>
         </div>
         <div className="panel-header-copy">
-          <h2 className="card-title">Upload test recording</h2>
-          <p className="panel-meta">Choose a Google Drive video or upload one from your device.</p>
+          <h2 className="card-title">Upload test recordings</h2>
+          <p className="panel-meta">Choose multiple Google Drive videos or upload videos from your device.</p>
         </div>
-        {!UPLOAD_ENDPOINT && (
-          <span className="config-chip">Device upload not configured</span>
-        )}
+        {!UPLOAD_ENDPOINT && <span className="config-chip">Device upload not configured</span>}
       </header>
 
       <div className="panel-body upload-panel-body">
@@ -654,7 +688,7 @@ export default function VideoUploader({
             <span className="upload-step-number" aria-hidden="true">01</span>
             <div>
               <h3 id="drive-source-title">Choose from Google Drive</h3>
-              <p>Select a folder, then choose the video you want to test.</p>
+              <p>Select a folder, then choose one or more videos.</p>
             </div>
           </div>
 
@@ -666,180 +700,133 @@ export default function VideoUploader({
                 className="input select-input"
                 value={selectedFolder?.id ?? ""}
                 onChange={(event) => void selectFolder(event.target.value)}
-                disabled={folderLoading || driveSelectionDisabled}
+                disabled={folderLoading || busy || localFiles.length > 0}
               >
-                <option value="">
-                  {folderLoading ? "Loading folders..." : folders.length ? "Select a folder" : "No folders available"}
-                </option>
-                {folders.map((folder) => (
-                  <option key={folder.id} value={folder.id}>{folder.name}</option>
-                ))}
+                <option value="">{folderLoading ? "Loading folders..." : folders.length ? "Select a folder" : "No folders available"}</option>
+                {folders.map((folder) => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
               </select>
             </div>
-
-            <div className="field-block">
-              <label className="field-label" htmlFor="drive-file">Video file</label>
-              <select
-                id="drive-file"
-                className="input select-input"
-                value={selectedDriveFile?.id ?? ""}
-                onChange={(event) => void selectDriveFile(event.target.value)}
-                disabled={!selectedFolder || fileLoading || driveSelectionDisabled}
-              >
-                <option value="">
-                  {fileLoading
-                    ? "Loading files..."
-                    : selectedFolder
-                      ? files.length
-                        ? "Select a video"
-                        : "No files available"
-                      : "Select a folder first"}
-                </option>
-                {files.map((driveFile) => {
-                  const hasExistingTest = Boolean(findMatchingTestFile(driveFile.name, existingFiles));
-                  return (
-                    <option key={driveFile.id} value={driveFile.id}>
-                      {driveFile.name}{hasExistingTest ? " · tests already generated" : ""}
-                    </option>
-                  );
-                })}
-              </select>
-            </div>
-          </div>
-
-          {selectedFolder && (
-            <div className="drive-selection-summary">
-              <div>
-                <span className="selection-label">Selected folder</span>
-                <strong>{selectedFolder.name}</strong>
-              </div>
-              {selectedDriveFile && (
-                <div className="min-w-0">
-                  <span className="selection-label">Selected video</span>
-                  <strong className="truncate" title={selectedDriveFile.name}>{selectedDriveFile.name}</strong>
-                  {(selectedDriveFile.size || selectedDriveFile.type || selectedDriveFile.mimeType) && (
-                    <span className="selection-meta">
-                      {selectedDriveFile.size
-                        ? typeof selectedDriveFile.size === "number"
-                          ? formatBytes(selectedDriveFile.size)
-                          : selectedDriveFile.size
-                        : ""}
-                      {selectedDriveFile.size && (selectedDriveFile.type || selectedDriveFile.mimeType) ? " · " : ""}
-                      {selectedDriveFile.mimeType || selectedDriveFile.type || ""}
-                    </span>
-                  )}
+            <div className="field-block drive-video-field">
+              <label className="field-label" htmlFor="drive-search">Find videos</label>
+              <input
+                id="drive-search"
+                className="input"
+                type="search"
+                value={driveSearch}
+                onChange={(event) => setDriveSearch(event.target.value)}
+                placeholder="Search videos by name"
+                disabled={!selectedFolder || fileLoading || busy || localFiles.length > 0}
+                aria-describedby="drive-picker-help"
+              />
+              <p id="drive-picker-help" className="helper-text">
+                {fileLoading ? "Loading videos…" : "Check each video to add it to your selection."}
+              </p>
+              {selectedFolder && !fileLoading && (
+                <div className="drive-picker-toolbar">
+                  <span aria-live="polite">
+                    {selectedDriveFiles.length} selected · {visibleDriveFiles.length} shown
+                  </span>
                   <button
                     type="button"
                     className="text-button"
-                    onClick={() => selectDriveFile("")}
-                    disabled={uploading}
+                    onClick={toggleVisibleDriveFiles}
+                    disabled={busy || visibleDriveFiles.length === 0}
+                    aria-pressed={allVisibleDriveFilesSelected}
                   >
-                    Clear Drive selection
+                    {allVisibleDriveFilesSelected ? "Deselect shown" : "Select shown"}
                   </button>
                 </div>
               )}
-            </div>
-          )}
-
-          {selectedDriveFile && (
-            <div className="field-block workflow-url-field">
-              <label className="field-label" htmlFor="workflow-url">Website URL to test</label>
-              <input
-                id="workflow-url"
-                className="input"
-                type="url"
-                value={workflowUrl}
-                onChange={(event) => {
-                  setWorkflowUrl(event.target.value);
-                  setDriveMessage(null);
-                }}
-                placeholder="https://example.com"
-                autoComplete="url"
-                disabled={uploading}
-                aria-describedby="workflow-url-help"
-              />
-              <p id="workflow-url-help" className="helper-text">
-                Enter the site URL for the workflow. Do not include account credentials.
-              </p>
-            </div>
-          )}
-
-          {selectedDriveFile && (
-            <>
-              <div className="drive-select-grid">
-                <div className="field-block">
-                  <label className="field-label" htmlFor="workflow-name">Your name</label>
-                  <input
-                    id="workflow-name"
-                    className="input"
-                    type="text"
-                    value={workflowName}
-                    onChange={(event) => {
-                      setWorkflowName(event.target.value);
-                      setDriveMessage(null);
-                    }}
-                    placeholder="Your name"
-                    autoComplete="name"
-                    disabled={uploading}
-                  />
+              {selectedDriveFiles.length > 0 && (
+                <div className="batch-selection-list drive-selected-list" aria-label="Selected Google Drive videos" role="list">
+                  <strong className="drive-selected-heading">Selected videos ({selectedDriveFiles.length})</strong>
+                  {selectedDriveFiles.map((driveFile) => (
+                    <div className="batch-selection-item" key={driveFile.id} role="listitem">
+                      <span className="batch-selection-name" title={driveFile.name}>{driveFile.name}</span>
+                      {driveFile.size && (
+                        <span className="selection-meta">
+                          {typeof driveFile.size === "number" ? formatBytes(driveFile.size) : driveFile.size}
+                        </span>
+                      )}
+                      <button type="button" className="batch-remove-button" onClick={() => removeDriveFile(driveFile.id)} aria-label={`Remove ${driveFile.name}`} disabled={busy}>×</button>
+                    </div>
+                  ))}
                 </div>
+              )}
+              <div className="drive-video-picker" role="group" aria-label="Google Drive videos">
+                {!selectedFolder ? (
+                  <p className="drive-picker-empty">Select a folder to browse its videos.</p>
+                ) : fileLoading ? (
+                  <p className="drive-picker-empty" role="status">Loading videos…</p>
+                ) : visibleDriveFiles.length === 0 ? (
+                  <p className="drive-picker-empty">
+                    {driveFiles.some(isVideoDriveItem) ? "No videos match your search." : "No video files found in this folder."}
+                  </p>
+                ) : visibleDriveFiles.map((driveFile) => (
+                  <label className="drive-video-option" key={driveFile.id}>
+                    <input
+                      type="checkbox"
+                      checked={selectedDriveFileIds.has(driveFile.id)}
+                      onChange={() => toggleDriveFile(driveFile)}
+                      disabled={busy || localFiles.length > 0}
+                    />
+                    <span className="drive-video-option-name" title={driveFile.name}>{driveFile.name}</span>
+                    <span className="drive-video-option-meta">
+                      {typeof driveFile.size === "number" ? formatBytes(driveFile.size) : driveFile.size ?? ""}
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {selectedDriveFiles.length > 0 && (
+            <>
+              <div className="field-block workflow-url-field">
+                <label className="field-label" htmlFor="workflow-url">Website URL to test</label>
+                <input
+                  id="workflow-url"
+                  className="input"
+                  type="url"
+                  value={workflowUrl}
+                  onChange={(event) => { setWorkflowUrl(event.target.value); setDriveMessage(null); }}
+                  placeholder="https://example.com"
+                  autoComplete="url"
+                  disabled={busy}
+                />
+                <p className="helper-text">Enter the site URL for the workflow. Do not include account credentials.</p>
+              </div>
+              <div className="drive-select-grid">
+                
                 <div className="field-block">
                   <label className="field-label" htmlFor="workflow-email">Email address</label>
-                  <input
-                    id="workflow-email"
-                    className="input"
-                    type="email"
-                    value={workflowEmail}
-                    onChange={(event) => {
-                      setWorkflowEmail(event.target.value);
-                      setDriveMessage(null);
-                    }}
-                    placeholder="you@example.com"
-                    autoComplete="email"
-                    disabled={uploading}
-                  />
+                  <input id="workflow-email" className="input" type="email" value={workflowEmail} onChange={(event) => setWorkflowEmail(event.target.value)} placeholder="you@example.com" autoComplete="email" disabled={busy} />
+                </div>
+                <div className="field-block">
+                  <label className="field-label" htmlFor="workflow-name">Password</label>
+                  <input id="workflow-name" className="input" type="password" value={workflowName} onChange={(event) => setWorkflowName(event.target.value)} placeholder="Your password" autoComplete="current-password" disabled={busy} />
                 </div>
               </div>
-              <p className="selection-mode-hint">
-                <strong>Google Drive selected.</strong> Clear the selection to switch to a local video.
-              </p>
             </>
           )}
-
-          {driveMessage && (
-            <p role="status" className="notice notice-neutral drive-notice">{driveMessage}</p>
+          {driveMessage && <p role="status" className="notice notice-neutral drive-notice">{driveMessage}</p>}
+          {driveExistingTests.length > 0 && (
+            <ExistingTestsDropdown
+              title="Some selected videos already have generated tests."
+              description="You can still trigger these videos again."
+              matches={driveExistingTests}
+              onReviewGeneratedFile={onReviewGeneratedFile}
+              onOpenChange={setExistingTestsOpen}
+            />
           )}
-
-          {selectedDriveExistingTest && selectedDriveFile && (
-            <div className="notice notice-warning existing-test-notice" role="status">
-              <p>
-                <strong>Tests already generated</strong>
-                A specification for <strong>{selectedDriveFile.name}</strong> already exists as{" "}
-                <strong>{selectedDriveExistingTest.name}</strong>. Duplicate generation is not needed.
-              </p>
-              <div className="existing-test-actions">
-                <button type="button" className="button button-secondary" onClick={() => onReviewGeneratedFile(selectedDriveExistingTest)}>
-                  View existing test
-                </button>
-                <span>You can still trigger this video again if you intend to regenerate it.</span>
-              </div>
-            </div>
-          )}
-
           {folderExistingTests.length > 0 && (
-            <div className="notice notice-warning existing-test-notice" role="status">
-              <p><strong>Existing tests found in this folder.</strong> Duplicate generation is not needed for these videos.</p>
-              <ul className="existing-test-list">
-                {folderExistingTests.map(({ key, videoName, testFile }) => (
-                  <li key={key}>
-                    <span><strong>{videoName}</strong> → {testFile.name}</span>
-                    <button type="button" className="button button-secondary" onClick={() => onReviewGeneratedFile(testFile)}>
-                      View test
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </div>
+            <ExistingTestsDropdown
+              title="Existing tests found in this folder."
+              description="These videos already have generated tests."
+              matches={folderExistingTests}
+              onReviewGeneratedFile={onReviewGeneratedFile}
+              onOpenChange={setExistingTestsOpen}
+            />
           )}
         </section>
 
@@ -850,21 +837,14 @@ export default function VideoUploader({
             <span className="upload-step-number" aria-hidden="true">02</span>
             <div>
               <h3 id="local-source-title">Upload from your device</h3>
-              <p>Choose a video file or drag it into the area below.</p>
+              <p>Choose multiple videos or drag them into the area below.</p>
             </div>
           </div>
-
-          {file && (
-            <p className="selection-mode-hint">
-              <strong>Local video selected.</strong> Remove it to switch to Google Drive.
-            </p>
-          )}
-
           <div
             role="button"
             tabIndex={0}
-            aria-disabled={localSelectionDisabled}
-            aria-label="Choose or drop a video file"
+            aria-disabled={busy || selectedDriveFiles.length > 0}
+            aria-label="Choose or drop video files"
             onClick={openPicker}
             onKeyDown={onZoneKey}
             onDragEnter={onDragEnter}
@@ -876,128 +856,79 @@ export default function VideoUploader({
             <svg aria-hidden className="dropzone-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 10.5l4.72-4.72a.75.75 0 011.28.53v11.38a.75.75 0 01-1.28.53l-4.72-4.72M4.5 18.75h9a2.25 2.25 0 002.25-2.25v-9a2.25 2.25 0 00-2.25-2.25h-9A2.25 2.25 0 002.25 7.5v9a2.25 2.25 0 002.25 2.25z" />
             </svg>
-            <p className="dropzone-prompt">
-              <strong>Browse files</strong> or drag and drop a video
-            </p>
-            <p className="helper-text">MP4, MOV, WEBM, MKV, AVI · up to {MAX_UPLOAD_MB} MB</p>
-            <input ref={inputRef} type="file" accept={ACCEPT} className="hidden" onChange={onInputChange} disabled={localSelectionDisabled} />
+            <p className="dropzone-prompt"><strong>Browse files</strong> or drag and drop videos</p>
+            <p className="helper-text">MP4, MOV, WEBM, MKV, AVI · up to {MAX_UPLOAD_MB} MB each</p>
+            <input ref={inputRef} type="file" accept={ACCEPT} multiple className="hidden" onChange={onInputChange} disabled={busy || selectedDriveFiles.length > 0} />
           </div>
-
-          {file && (
-            <div className="file-summary">
-              <div className="file-summary-icon" aria-hidden="true">VIDEO</div>
-              <div className="min-w-0">
-                <p className="file-name truncate" title={file.name}>{file.name}</p>
-                <p className="file-meta">
-                  {formatBytes(file.size)} · {file.type || getExtension(file.name).slice(1).toUpperCase() || "video"}
-                </p>
-              </div>
-              {!uploading && status !== "success" && (
-                <button type="button" onClick={reset} className="text-button">
-                  Remove
-                </button>
-              )}
+          {localFiles.length > 0 && (
+            <div className="batch-selection-list" aria-label="Selected local videos">
+              {localFiles.map((file) => (
+                <div className="batch-selection-item" key={`${file.name}:${file.size}:${file.lastModified}`}>
+                  <span className="batch-selection-name" title={file.name}>{file.name}</span>
+                  <span className="selection-meta">{formatBytes(file.size)}</span>
+                  <button type="button" className="batch-remove-button" onClick={() => removeLocalFile(file)} aria-label={`Remove ${file.name}`} disabled={busy}>×</button>
+                </div>
+              ))}
             </div>
           )}
-
-          {localExistingTest && (
-            <div className="notice notice-warning existing-test-notice" role="status">
-              <p>
-                <strong>Tests already generated</strong>
-                A specification for <strong>{file?.name}</strong> already exists as{" "}
-                <strong>{localExistingTest.name}</strong>. Duplicate generation is not needed.
-              </p>
-              <div className="existing-test-actions">
-                <button type="button" className="button button-secondary" onClick={() => onReviewGeneratedFile(localExistingTest)}>
-                  View existing test
-                </button>
-                <span>You can still upload again if you intend to regenerate it.</span>
-              </div>
-            </div>
+          {localExistingTests.length > 0 && (
+            <ExistingTestsDropdown
+              title="Some selected videos already have generated tests."
+              description="You can still upload these videos again."
+              matches={localExistingTests}
+              onReviewGeneratedFile={onReviewGeneratedFile}
+              onOpenChange={setExistingTestsOpen}
+            />
           )}
-
-          {uploading && (
-            <div className="progress-block" aria-live="polite">
-              {selectedDriveFile ? (
-                <>
-                  <div className="progress-labels">
-                    <span>Sending video to the workflow…</span>
-                  </div>
-                  <div className="progress-track is-indeterminate" role="status" aria-label="Sending selected video to the workflow">
-                    <div className="progress-value" />
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div className="progress-labels">
-                    <span>{progress < 99 ? "Uploading…" : "Waiting for server…"}</span>
-                    <span>{progress}%</span>
-                  </div>
-                  <div className="progress-track" role="progressbar" aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100}>
-                    <div className="progress-value" style={{ width: `${progress}%` }} />
-                  </div>
-                </>
-              )}
-            </div>
-          )}
-
-          {message && (
-            <p
-              role={status === "error" ? "alert" : "status"}
-              className={`notice ${
-                status === "error" ? "notice-error" : status === "success" ? "notice-success" : "notice-neutral"
-              }`}
-            >
-              {message}
-            </p>
-          )}
+          {message && <p role={status === "error" ? "alert" : "status"} className={`notice ${status === "error" ? "notice-error" : "notice-neutral"}`}>{message}</p>}
         </section>
 
-        {!(uploading && selectedDriveFile) && (
+        {selectedVideosCount > 0 && (
           <div className="upload-actions upload-actions-primary">
-            {uploading ? (
-              <button type="button" onClick={cancel} className="button button-secondary">
-                Cancel
-              </button>
-            ) : status === "success" ? (
-              <button type="button" onClick={reset} className="button button-secondary">
-                Upload another
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={upload}
-                disabled={selectedDriveFile
-                  ? !isValidWorkflowUrl(workflowUrl)
-                    || !workflowName.trim()
-                    || !workflowEmail.trim()
-                  : !file}
-                className="button button-primary"
-              >
-                {localExistingTest || selectedDriveExistingTest
-                  ? "Upload / trigger again"
-                  : selectedDriveFile
-                    ? "Send to workflow"
-                    : file
-                      ? "Upload video"
-                      : "Select a video to continue"}
-              </button>
-            )}
+            <span className="batch-selected-count">{selectedVideosCount} video{selectedVideosCount === 1 ? "" : "s"} selected</span>
+            <button type="button" onClick={removeAllSelections} className="button button-secondary" disabled={busy}>Clear selection</button>
+            <button type="button" onClick={upload} disabled={!canSubmit || busy} className="button button-primary">
+              {selectedDriveFiles.length ? "Send to workflow" : `Upload ${localFiles.length} video${localFiles.length === 1 ? "" : "s"}`}
+            </button>
           </div>
         )}
-        {generationTracking && (
-          <WorkflowProgressBar
-            progress={
-              generationTracking.executionId || generationTracking.driveFileId
-                ? generationProgress.progress
-                : UNTRACKED_GENERATION_PROGRESS
-            }
-            steps={GENERATION_STEPS}
-            title="Generating tests"
-            indeterminateWhileRunning={!generationTracking.executionId && !generationTracking.driveFileId}
-            timedOut={generationProgress.timedOut}
-            unavailable={generationProgress.unavailable}
-          />
+
+        {hasSubmittedBatch && batchVideos.length > 0 && (
+          <section className="batch-progress-section" aria-labelledby="batch-progress-heading">
+            <header className="batch-progress-header">
+              <h3 id="batch-progress-heading">Generation progress</h3>
+              <p role="status" aria-live="polite">
+                {terminalCount} of {batchVideos.length} completed{failedCount ? `, ${failedCount} failed` : ""}
+              </p>
+            </header>
+            <div className="batch-progress-list">
+              {batchVideos.map((video) => (
+                <article className="batch-progress-item" key={video.id}>
+                  <div className="batch-progress-item-heading">
+                    <strong className="batch-selection-name" title={video.fileName}>{video.fileName}</strong>
+                    <span className={`batch-status batch-status-${video.status}`}>
+                      {video.status === "starting" ? "Starting" : video.status === "running" ? "Running" : video.status === "success" ? "Completed" : video.status === "error" ? "Failed" : "Queued"}
+                    </span>
+                  </div>
+                  {video.progress || video.status === "queued" || video.status === "starting" ? (
+                    <WorkflowProgressBar progress={video.progress} steps={GENERATION_STEPS} title="Generating tests" />
+                  ) : null}
+                  {video.uploadPercent !== null && !video.progress && (
+                    <div className="batch-upload-progress">
+                      <span>Uploading video… {video.uploadPercent}%</span>
+                      <div className="progress-track" role="progressbar" aria-valuenow={video.uploadPercent} aria-valuemin={0} aria-valuemax={100}>
+                        <div className="progress-value" style={{ width: `${video.uploadPercent}%` }} />
+                      </div>
+                    </div>
+                  )}
+                  {video.error && <p className="notice notice-error batch-error" role="alert">{video.error}</p>}
+                  {video.status === "error" && (
+                    <button type="button" className="button button-secondary batch-retry-button" onClick={() => retryBatchVideo(video.id)}>Retry this video</button>
+                  )}
+                </article>
+              ))}
+            </div>
+          </section>
         )}
       </div>
     </section>
